@@ -224,6 +224,25 @@ export function computeFindings(snapshot: GcpSnapshot): SecurityFinding[] {
     }
   }
 
+  // lb_pqc_tls: HTTPS/SSL load balancers not enforcing TLS 1.3 (required for hybrid PQC X25519MLKEM768)
+  for (const lb of snapshot.loadBalancers ?? []) {
+    const isTlsLb = lb.protocol === "HTTPS" || lb.protocol === "SSL" || lb.minTlsVersion !== undefined;
+    if (!isTlsLb) continue;
+    if (lb.minTlsVersion && lb.minTlsVersion !== "TLS_1_3") {
+      const isLegacy = lb.minTlsVersion === "TLS_1_0" || lb.minTlsVersion === "TLS_1_1";
+      findings.push({
+        id: `lb_pqc_tls:${lb.projectId}:${lb.name}`,
+        severity: isLegacy ? "high" : "medium",
+        title: "Load Balancer Not Enforcing TLS 1.3 (PQC Readiness)",
+        description: `Load balancer "${lb.name}" uses SSL policy "${lb.sslPolicyName ?? "default"}" with minimum version ${lb.minTlsVersion}. Hybrid post-quantum key exchange (X25519MLKEM768) requires TLS 1.3.`,
+        resourceName: lb.name,
+        projectId: lb.projectId,
+        resourceType: "load_balancer",
+        remediationHint: `Attach a GCP SSL policy with minTlsVersion TLS_1_3 to "${lb.name}" to block downgrade attacks and enable hybrid PQC key exchange.`,
+      });
+    }
+  }
+
   // ── LOW ───────────────────────────────────────────────────────────────────
 
   // orphaned_sa: disabled service accounts that still appear in IAM bindings

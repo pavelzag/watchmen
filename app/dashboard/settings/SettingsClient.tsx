@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Eye, EyeOff, Trash2, Check, Loader2, AlertCircle, CheckCircle2, Star, Plus, X, ShieldCheck, Bell, Send, Wifi, Square } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Trash2, Check, Loader2, AlertCircle, CheckCircle2, Star, Plus, X, ShieldCheck, Bell, Send, Wifi, Square, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AIProvider, AIKeyRecord } from "@/lib/ai/client";
 import {
@@ -17,6 +17,8 @@ import { getBrowserAIKeys, setBrowserAIKey, removeBrowserAIKey, getActiveBrowser
 import SelfManagedClusterCard from "@/components/SelfManagedClusterCard";
 import TasksPanel from "@/components/TasksPanel";
 import CliApiTokensCard from "@/components/CliApiTokensCard";
+import CopyTextButton from "@/components/CopyTextButton";
+import { getDeploymentInfo, type DeploymentInfo } from "@/lib/deployment-info";
 import { notifySelfManagedClustersChanged } from "@/lib/kubernetes/cluster-events";
 
 interface CloudCredRecord {
@@ -223,11 +225,18 @@ interface LocalKubernetesStatusRecord {
   code?: string;
 }
 
-type SettingsTab = "ai" | "self-managed" | "integrations" | "alerts" | "tasks" | "diagnostics";
+type SettingsTab = "ai" | "self-managed" | "integrations" | "alerts" | "tasks" | "diagnostics" | "about";
 
-const SETTINGS_TABS: SettingsTab[] = ["ai", "self-managed", "integrations", "alerts", "tasks", "diagnostics"];
+const SETTINGS_TABS: SettingsTab[] = ["ai", "self-managed", "integrations", "alerts", "tasks", "diagnostics", "about"];
 
-export default function SettingsClient({ isDemoUser }: { isDemoUser: boolean }) {
+export default function SettingsClient({
+  isDemoUser,
+  deploymentInfo,
+}: {
+  isDemoUser: boolean;
+  deploymentInfo?: DeploymentInfo;
+}) {
+  const buildInfo = deploymentInfo ?? getDeploymentInfo();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [keys, setKeys] = useState<AIKeyRecord[]>([]);
@@ -1472,13 +1481,13 @@ export default function SettingsClient({ isDemoUser }: { isDemoUser: boolean }) 
       </div>
 
       {/* Tab Navigation */}
-      <div className="flex gap-6 border-b" style={{ borderColor: "var(--border-dim)" }}>
+      <div className="flex gap-6 border-b overflow-x-auto" style={{ borderColor: "var(--border-dim)" }}>
         {SETTINGS_TABS.map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
             className={cn(
-              "pb-3 text-xs font-bold uppercase tracking-widest transition-colors relative",
+              "pb-3 text-xs font-bold uppercase tracking-widest transition-colors relative shrink-0",
               activeTab === tab ? "text-emerald-400" : "text-slate-500 hover:text-slate-300"
             )}
             style={activeTab === tab ? { color: "var(--green)" } : {}}
@@ -1489,6 +1498,7 @@ export default function SettingsClient({ isDemoUser }: { isDemoUser: boolean }) 
             {tab === "alerts" && "Alerts"}
             {tab === "tasks" && "Tasks"}
             {tab === "diagnostics" && "Diagnostics"}
+            {tab === "about" && "About"}
             {activeTab === tab && (
               <div className="absolute bottom-[-1px] left-0 right-0 h-0.5" style={{ background: "var(--green)" }} />
             )}
@@ -3382,6 +3392,99 @@ export default function SettingsClient({ isDemoUser }: { isDemoUser: boolean }) 
               No diagnostics logs available.
             </p>
           )}
+        </div>
+      )}
+
+      {/* About Block */}
+      {activeTab === "about" && (
+        <div className="space-y-6 mt-6">
+          <div
+            className="rounded-xl border p-5 space-y-5"
+            style={{ background: "var(--bg-card2)", borderColor: "var(--border-dim)" }}
+          >
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <Info className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-bold tracking-tight" style={{ color: "var(--text-strong)" }}>
+                    Watchmen Cloud Security Platform
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Build and deployment metadata for this running instance.
+                  </p>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded text-xs font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                v{buildInfo.version}
+              </span>
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t" style={{ borderColor: "var(--border-dim)" }}>
+              <div className="space-y-1">
+                <dt className="text-[10px] uppercase tracking-widest font-semibold" style={{ color: "var(--text-muted)" }}>
+                  Build Number (SHA)
+                </dt>
+                <dd className="flex items-center gap-2 flex-wrap">
+                  <code className="px-2 py-1 rounded text-xs font-mono bg-slate-900 border border-slate-700/60 text-slate-200">
+                    {buildInfo.commitSha}
+                  </code>
+                  {buildInfo.fullCommitSha && (
+                    <CopyTextButton
+                      text={buildInfo.fullCommitSha}
+                      label="Copy SHA"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono border border-slate-700/60 text-slate-400 hover:text-white hover:border-slate-500 transition-colors"
+                    />
+                  )}
+                </dd>
+                {buildInfo.fullCommitSha && buildInfo.fullCommitSha !== buildInfo.commitSha && (
+                  <p className="text-[11px] font-mono break-all" style={{ color: "var(--text-muted)" }}>
+                    {buildInfo.fullCommitSha}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <dt className="text-[10px] uppercase tracking-widest font-semibold" style={{ color: "var(--text-muted)" }}>
+                  Build Date
+                </dt>
+                <dd className="text-xs font-mono" style={{ color: "var(--text-primary)" }}>
+                  {buildInfo.buildTime
+                    ? new Date(buildInfo.buildTime).toLocaleString(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "medium",
+                      })
+                    : "Local development"}
+                </dd>
+                {buildInfo.buildTime && (
+                  <p className="text-[11px] font-mono" style={{ color: "var(--text-muted)" }}>
+                    {buildInfo.buildTime}
+                  </p>
+                )}
+              </div>
+
+              {buildInfo.branch !== "unknown" && (
+                <div className="space-y-1">
+                  <dt className="text-[10px] uppercase tracking-widest font-semibold" style={{ color: "var(--text-muted)" }}>
+                    Branch
+                  </dt>
+                  <dd className="text-xs font-mono" style={{ color: "var(--text-primary)" }}>
+                    {buildInfo.branch}
+                  </dd>
+                </div>
+              )}
+
+              {buildInfo.deploymentUrl !== "unknown" && (
+                <div className="space-y-1">
+                  <dt className="text-[10px] uppercase tracking-widest font-semibold" style={{ color: "var(--text-muted)" }}>
+                    Deployment Host
+                  </dt>
+                  <dd className="text-xs font-mono break-all" style={{ color: "var(--text-primary)" }}>
+                    {buildInfo.deploymentUrl}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </div>
         </div>
       )}
     </div>

@@ -23,6 +23,7 @@ import {
   checkAwsPublicSecrets,
   checkAwsLambdaPublicPolicy,
   checkAwsSnsPublicPublish,
+  checkAwsLoadBalancerPqcTls,
 } from "./aws-checks";
 
 // ── A.5 — Organizational Controls ────────────────────────────────────────
@@ -131,6 +132,14 @@ function buildA8Controls(snapshot: AwsSnapshot): ControlResult[] {
       "high",
       "Enable cluster encryption in Redshift. Existing clusters require creating a new encrypted cluster and migrating data.",
       checkAwsRedshiftEncryption(snapshot)
+    ),
+    makeControl(
+      "A.8.24.d",
+      "Load Balancer TLS 1.3 & Hybrid PQC Policy",
+      "Rules for the effective use of cryptography shall adopt modern key establishment. ALB/NLB HTTPS and TLS listeners should enforce TLS 1.3 with hybrid PQC (ML-KEM) security policies.",
+      "high",
+      "Update ALB/NLB listeners to ELBSecurityPolicy-TLS13-1-3-PQ-2025-09 (or TLS13-1-2-PQ-2025-09).",
+      checkAwsLoadBalancerPqcTls(snapshot)
     ),
     makeControl(
       "A.8.20.a",

@@ -17,6 +17,7 @@ import {
   checkVMExternalIP,
   checkGKEWorkloadIdentity,
   checkCloudSQLSSL,
+  checkGcpLoadBalancerTls13Pqc,
   checkGKEPrivateCluster,
   checkCloudSQLBackup,
   checkBucketVersioning,
@@ -105,6 +106,14 @@ function buildCC6Controls(snapshot: GcpSnapshot): ControlResult[] {
       "high",
       "Enable 'Require SSL' in the Cloud SQL instance settings and update all client connection strings.",
       checkCloudSQLSSL(snapshot)
+    ),
+    makeControl(
+      "CC6.7.d",
+      "Load Balancer TLS 1.3 & Hybrid PQC Readiness",
+      "HTTPS/SSL load balancers should enforce TLS 1.3 to protect traffic in transit and enable hybrid post-quantum key exchange (X25519MLKEM768).",
+      "high",
+      "Attach a GCP SSL policy with minTlsVersion TLS_1_3 to all HTTPS/SSL target proxies.",
+      checkGcpLoadBalancerTls13Pqc(snapshot)
     ),
   ];
 }

@@ -20,6 +20,7 @@ import {
   checkBucketVersioning,
   checkGKEPrivateCluster,
   checkCloudSQLSSL,
+  checkGcpLoadBalancerTls13Pqc,
 } from "./checks";
 
 // ── A.5 — Organizational Controls ────────────────────────────────────────
@@ -176,6 +177,14 @@ function buildA8Controls(snapshot: GcpSnapshot): ControlResult[] {
       "high",
       "Enable 'Require SSL' in the Cloud SQL instance settings and update all client connection strings.",
       checkCloudSQLSSL(snapshot)
+    ),
+    makeControl(
+      "A.8.24.b",
+      "Load Balancer TLS 1.3 & Hybrid PQC Readiness",
+      "Rules for the effective use of cryptography shall adopt modern protocols. HTTPS/SSL load balancers should enforce TLS 1.3 to support hybrid post-quantum key exchange (X25519MLKEM768).",
+      "high",
+      "Attach a GCP SSL policy with minTlsVersion TLS_1_3 to all HTTPS/SSL target proxies.",
+      checkGcpLoadBalancerTls13Pqc(snapshot)
     ),
   ];
 }

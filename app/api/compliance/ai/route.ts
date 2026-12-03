@@ -8,7 +8,7 @@ interface ComplianceAiRequest {
   title: string;
   description: string;
   evidence: { name: string; projectId: string }[];
-  standard?: string; // "SOC 2 Type II" | "ISO 27001:2022"
+  standard?: string; // "SOC 2 Type II" | "ISO 27001:2022" | "NIST PQC Readiness"
   demoCredentials?: { aiKey?: string; aiProvider?: string };
 }
 

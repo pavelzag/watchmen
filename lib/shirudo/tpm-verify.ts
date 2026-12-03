@@ -8,8 +8,15 @@ const TPM_ALG_ECC = 0x0023;
 const TPM_ALG_NULL = 0x0010;
 const TPM_ECC_NIST_P256 = 0x0003;
 
+export type ShirudoTpmAlgorithm = "ECDSA-P256-SHA256";
+
+export const SUPPORTED_TPM_QUOTE_ALGORITHMS: readonly ShirudoTpmAlgorithm[] = [
+  "ECDSA-P256-SHA256",
+] as const;
+
 export interface VerifiedTpmQuote {
   verified: boolean;
+  algorithm: ShirudoTpmAlgorithm | null;
   akName: string | null;
   resetCount: number | null;
   clock: string | null;
@@ -213,6 +220,7 @@ export function verifyShirudoTpmQuote(params: {
   if (!params.quoteRaw) {
     return {
       verified: false,
+      algorithm: null,
       akName: null,
       resetCount: null,
       clock: null,
@@ -230,6 +238,7 @@ export function verifyShirudoTpmQuote(params: {
     if (params.requireEmptyPcrSelect && parsedAttest.pcrSelectedBits > 0) {
       return {
         verified: false,
+        algorithm: null,
         akName,
         resetCount: parsedAttest.resetCount,
         clock: parsedAttest.clock.toString(),
@@ -241,6 +250,7 @@ export function verifyShirudoTpmQuote(params: {
     if (!parsedAttest.extraData.equals(params.expectedExtraData)) {
       return {
         verified: false,
+        algorithm: null,
         akName,
         resetCount: parsedAttest.resetCount,
         clock: parsedAttest.clock.toString(),
@@ -251,6 +261,7 @@ export function verifyShirudoTpmQuote(params: {
 
     const { x, y } = parseTpmtPublicEccP256(ak);
     const { r, s } = parseTpmtSignatureEcdsaSha256(sig);
+    const algorithm: ShirudoTpmAlgorithm = "ECDSA-P256-SHA256";
 
     const publicKey = createPublicKey({
       key: {
@@ -272,6 +283,7 @@ export function verifyShirudoTpmQuote(params: {
     if (!sigOk) {
       return {
         verified: false,
+        algorithm,
         akName,
         resetCount: parsedAttest.resetCount,
         clock: parsedAttest.clock.toString(),
@@ -282,6 +294,7 @@ export function verifyShirudoTpmQuote(params: {
 
     return {
       verified: true,
+      algorithm,
       akName,
       resetCount: parsedAttest.resetCount,
       clock: parsedAttest.clock.toString(),
@@ -290,6 +303,7 @@ export function verifyShirudoTpmQuote(params: {
   } catch (err) {
     return {
       verified: false,
+      algorithm: null,
       akName,
       resetCount: null,
       clock: null,

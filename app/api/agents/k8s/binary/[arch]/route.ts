@@ -15,7 +15,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ arc
     return NextResponse.json({
       error: `Local Watchmen eBPF agent binary for ${arch} was not found.`,
       expected: path,
-      hint: `Build it with: docker run --rm -v "$PWD:/src" -v /private/tmp:/out -w /src/services/ebpf-agent golang:1.22-bookworm bash -lc 'CGO_ENABLED=0 GOOS=linux GOARCH=${arch} /usr/local/go/bin/go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=dev-local" -o /out/watchmen-ebpf-agent-linux-${arch} .'`,
+      hint: `Build it with: docker run --rm -v "$PWD:/src" -v /private/tmp:/out -w /src/services/ebpf-agent golang:1.24-bookworm bash -lc 'CGO_ENABLED=0 GOOS=linux GOARCH=${arch} /usr/local/go/bin/go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=dev-local" -o /out/watchmen-ebpf-agent-linux-${arch} .'`,
     }, { status: 404 });
   }
 

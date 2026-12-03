@@ -1,6 +1,43 @@
+import { execSync } from "node:child_process";
 import type { NextConfig } from "next";
+import packageJson from "./package.json";
 
 const skipBuildValidation = process.env.NEXT_SKIP_BUILD_VALIDATION === "1";
+
+function resolveBuildSha(): string {
+  const fromEnv = (
+    process.env.NEXT_PUBLIC_GIT_SHA ||
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.GITHUB_SHA ||
+    process.env.COMMIT_SHA ||
+    process.env.CF_PAGES_COMMIT_SHA ||
+    process.env.RAILWAY_GIT_COMMIT_SHA ||
+    process.env.RENDER_GIT_COMMIT ||
+    ""
+  ).trim();
+  if (fromEnv) return fromEnv;
+
+  if (process.env.NODE_ENV === "production") {
+    try {
+      return execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function resolveBuildTime(): string {
+  const fromEnv = (process.env.NEXT_PUBLIC_BUILD_TIME || process.env.BUILD_TIME || "").trim();
+  if (fromEnv) return fromEnv;
+  if (process.env.NODE_ENV === "production") {
+    return new Date().toISOString();
+  }
+  return "";
+}
+
+const resolvedGitSha = resolveBuildSha();
+const resolvedBuildTime = resolveBuildTime();
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -24,6 +61,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_VERSION: packageJson.version,
+    ...(resolvedGitSha ? { NEXT_PUBLIC_GIT_SHA: resolvedGitSha } : {}),
+    ...(resolvedBuildTime ? { NEXT_PUBLIC_BUILD_TIME: resolvedBuildTime } : {}),
+  },
   // Vercel serverless functions have a 60s default timeout on Pro
   // Hobby plan: 10s — keep GCP calls fast with caching
   serverExternalPackages: ["googleapis"],

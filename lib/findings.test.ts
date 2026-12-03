@@ -71,4 +71,33 @@ describe("computeFindings", () => {
     expect(findings[0].id).toBe("expired_sa_key:p:user-sa@p.iam.gserviceaccount.com");
     expect(findings[0].resourceName).toBe("user-sa@p.iam.gserviceaccount.com");
   });
+
+  it("flags HTTPS load balancers not enforcing TLS 1.3 for PQC readiness", () => {
+    const findings = computeFindings(
+      makeSnapshot({
+        loadBalancers: [
+          {
+            name: "ingress-legacy",
+            projectId: "p",
+            type: "Global HTTP(S)",
+            protocol: "HTTPS",
+            sslPolicyName: "default",
+            minTlsVersion: "TLS_1_0",
+          },
+          {
+            name: "ingress-pqc",
+            projectId: "p",
+            type: "Global HTTP(S)",
+            protocol: "HTTPS",
+            sslPolicyName: "tls13-policy",
+            minTlsVersion: "TLS_1_3",
+          },
+        ],
+      })
+    );
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0].id).toBe("lb_pqc_tls:p:ingress-legacy");
+    expect(findings[0].severity).toBe("high");
+  });
 });

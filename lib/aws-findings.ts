@@ -1,5 +1,6 @@
 import type { AwsSnapshot, AwsSecurityFinding } from "./aws/types";
 import { scanEnvVars } from "@/lib/secrets-detection";
+import { classifyAwsSslPolicy } from "@/lib/compliance/aws-checks";
 
 let _findingId = 0;
 function nextId(): string {
@@ -441,6 +442,43 @@ export function computeAwsFindings(snapshot: AwsSnapshot): AwsSecurityFinding[] 
         remediationHint:
           "Restrict the SNS topic policy to specific AWS account principals.",
       });
+    }
+  }
+
+  // ── ELB TLS / Post-Quantum Readiness ─────────────────────────────────────
+
+  for (const lb of snapshot.loadBalancers ?? []) {
+    for (const listener of lb.listeners ?? []) {
+      const proto = listener.protocol.toUpperCase();
+      if (proto !== "HTTPS" && proto !== "TLS" && !listener.sslPolicy) continue;
+      const tier = classifyAwsSslPolicy(listener.sslPolicy);
+      if (tier === "legacy") {
+        findings.push({
+          id: nextId(),
+          severity: "medium",
+          title: "Load balancer listener not using TLS 1.3 / PQC policy",
+          description: `Load balancer "${lb.name}" (${lb.region}) listener on port ${listener.port} (${proto}) uses "${listener.sslPolicy ?? "none"}", which lacks TLS 1.3 and hybrid ML-KEM post-quantum key exchange.`,
+          resourceName: lb.name,
+          accountId: lb.accountId,
+          region: lb.region,
+          resourceType: "load_balancer",
+          remediationHint:
+            "Update the listener SSL policy to ELBSecurityPolicy-TLS13-1-3-PQ-2025-09 (or ELBSecurityPolicy-TLS13-1-2-PQ-2025-09).",
+        });
+      } else if (tier === "tls13") {
+        findings.push({
+          id: nextId(),
+          severity: "low",
+          title: "Load balancer TLS 1.3 listener missing hybrid PQC (ML-KEM) policy",
+          description: `Load balancer "${lb.name}" (${lb.region}) listener on port ${listener.port} (${proto}) uses "${listener.sslPolicy}", which supports TLS 1.3 without hybrid ML-KEM post-quantum key exchange.`,
+          resourceName: lb.name,
+          accountId: lb.accountId,
+          region: lb.region,
+          resourceType: "load_balancer",
+          remediationHint:
+            "Upgrade the listener SSL policy to ELBSecurityPolicy-TLS13-1-3-PQ-2025-09 (or ELBSecurityPolicy-TLS13-1-2-PQ-2025-09) to enable X25519MLKEM768.",
+        });
+      }
     }
   }
 

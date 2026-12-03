@@ -179,6 +179,10 @@ export interface GcpLoadBalancer {
   ipAddress?: string;
   type: string;
   description?: string;
+  protocol?: string;
+  sslPolicyName?: string;
+  minTlsVersion?: string;
+  sslProfile?: string;
 }
 
 export interface TraceSpan {

@@ -247,14 +247,22 @@ export interface AwsSecurityFinding {
 
 // ── Snapshot ──────────────────────────────────────────────────────────────
 
+export interface AwsLoadBalancerListener {
+  port: number;
+  protocol: string;
+  sslPolicy?: string;
+}
+
 export interface AwsLoadBalancer {
   name: string;
+  arn?: string;
   accountId: string;
   region: string;
   dnsName: string;
   type: "application" | "network" | "classic" | string;
   scheme: "internal" | "internet-facing";
   state: string;
+  listeners?: AwsLoadBalancerListener[];
 }
 
 export interface AwsSnapshot {

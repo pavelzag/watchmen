@@ -86,4 +86,19 @@ describe("CompliancePage PR & CLI handoff", () => {
     fireEvent.click(sendToCliButtons[0]);
     expect(await screen.findByText(/Send SOC 2 Compliance Controls to CLI Task Queue/i)).toBeInTheDocument();
   });
+
+  it("supports switching to the NIST PQC Readiness standard tab", async () => {
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("No Public Storage Buckets")).toBeInTheDocument();
+    });
+
+    const pqcTab = screen.getByRole("button", { name: /pqc/i });
+    fireEvent.click(pqcTab);
+
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledWith("/api/compliance?standard=pqc");
+    });
+  });
 });

@@ -4,8 +4,10 @@ import { verifyFix } from "@/lib/agent/verify-fix";
 import { computeAwsFindings } from "@/lib/aws-findings";
 import type { AwsSnapshot } from "@/lib/aws/types";
 import { runAwsIso27001 } from "@/lib/compliance/aws-iso27001";
+import { runAwsPqc } from "@/lib/compliance/aws-pqc";
 import { runAwsSoc2 } from "@/lib/compliance/aws-soc2";
 import { runIso27001 } from "@/lib/compliance/iso27001";
+import { runGcpPqc } from "@/lib/compliance/pqc";
 import { runSoc2 } from "@/lib/compliance/soc2";
 import { ensureAwsSnapshotTable, ensureGcpSnapshotTable, sql } from "@/lib/db";
 import { computeFindings } from "@/lib/findings";
@@ -48,7 +50,7 @@ async function loadLatestStoredIds(userEmail: string): Promise<{
     for (const ap of computeAttackPaths(gcpSnapshot)) {
       activeIds.add(ap.id);
     }
-    for (const report of [runSoc2(gcpSnapshot), runIso27001(gcpSnapshot)]) {
+    for (const report of [runSoc2(gcpSnapshot), runIso27001(gcpSnapshot), runGcpPqc(gcpSnapshot)]) {
       for (const category of report.categories) {
         for (const control of category.controls) {
           if (control.status === "fail" || control.status === "warning") {
@@ -71,7 +73,7 @@ async function loadLatestStoredIds(userEmail: string): Promise<{
     for (const f of computeAwsFindings(awsSnapshot)) {
       activeIds.add(`aws:${f.id}`);
     }
-    for (const report of [runAwsSoc2(awsSnapshot), runAwsIso27001(awsSnapshot)]) {
+    for (const report of [runAwsSoc2(awsSnapshot), runAwsIso27001(awsSnapshot), runAwsPqc(awsSnapshot)]) {
       for (const category of report.categories) {
         for (const control of category.controls) {
           if (control.status === "fail" || control.status === "warning") {

@@ -65,8 +65,8 @@ export function checkSAKeyRotation(snapshot: GcpSnapshot): Pick<ControlResult, "
   const now = new Date();
   const ninetyDays = 90 * 24 * 60 * 60 * 1000;
   const evidence: ControlResult["evidence"] = [];
-  for (const sa of snapshot.serviceAccounts) {
-    const staleKeys = sa.keys.filter((k) => {
+  for (const sa of snapshot.serviceAccounts ?? []) {
+    const staleKeys = (sa.keys ?? []).filter((k) => {
       if (k.keyType !== "USER_MANAGED") return false;
       if (!k.validAfterTime) return false;
       return now.getTime() - new Date(k.validAfterTime).getTime() > ninetyDays;
@@ -160,7 +160,7 @@ export function checkCloudSQLBackup(snapshot: GcpSnapshot): Pick<ControlResult, 
 
 /** Cloud SQL instances must require SSL connections. */
 export function checkCloudSQLSSL(snapshot: GcpSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.cloudSqlInstances
+  const evidence = (snapshot.cloudSqlInstances ?? [])
     .filter((inst) => !inst.requireSsl)
     .map((inst) => ({ name: inst.name, projectId: inst.projectId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -168,7 +168,7 @@ export function checkCloudSQLSSL(snapshot: GcpSnapshot): Pick<ControlResult, "st
 
 /** GKE clusters should use Workload Identity to avoid long-lived SA keys. */
 export function checkGKEWorkloadIdentity(snapshot: GcpSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.gkeClusters
+  const evidence = (snapshot.gkeClusters ?? [])
     .filter((c) => !c.workloadIdentityEnabled)
     .map((c) => ({ name: c.name, projectId: c.projectId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -232,5 +232,39 @@ export function checkVMExternalIP(snapshot: GcpSnapshot): Pick<ControlResult, "s
   const evidence = snapshot.vms
     .filter((vm) => !!vm.externalIp)
     .map((vm) => ({ name: vm.name, projectId: vm.projectId }));
+  return evidence.length === 0 ? pass() : result("warning", evidence);
+}
+
+/**
+ * HTTPS/SSL Load Balancers should enforce TLS 1.3 so hybrid PQC key exchange
+ * (X25519MLKEM768) can be negotiated at the edge.
+ */
+export function checkGcpLoadBalancerTls13Pqc(snapshot: GcpSnapshot): Pick<ControlResult, "status" | "evidence"> {
+  const tlsLbs = (snapshot.loadBalancers ?? []).filter(
+    (lb) => lb.protocol === "HTTPS" || lb.protocol === "SSL" || lb.sslPolicyName !== undefined || lb.minTlsVersion !== undefined
+  );
+  if (tlsLbs.length === 0) return pass();
+
+  const failing = tlsLbs
+    .filter((lb) => lb.minTlsVersion !== undefined && lb.minTlsVersion !== "TLS_1_3")
+    .map((lb) => ({ name: lb.name, projectId: lb.projectId }));
+  if (failing.length > 0) return result("fail", failing);
+
+  const unverified = tlsLbs
+    .filter((lb) => lb.minTlsVersion === undefined)
+    .map((lb) => ({ name: lb.name, projectId: lb.projectId }));
+  if (unverified.length > 0) return result("warning", unverified);
+
+  return pass();
+}
+
+/**
+ * Service accounts with long-lived user-managed (classical RSA) keys
+ * should migrate to Workload Identity Federation ahead of PQC transitions.
+ */
+export function checkGcpStaticSaKeys(snapshot: GcpSnapshot): Pick<ControlResult, "status" | "evidence"> {
+  const evidence = (snapshot.serviceAccounts ?? [])
+    .filter((sa) => (sa.keys ?? []).some((k) => k.keyType === "USER_MANAGED"))
+    .map((sa) => ({ name: sa.email, projectId: sa.projectId }));
   return evidence.length === 0 ? pass() : result("warning", evidence);
 }

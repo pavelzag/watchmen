@@ -1,5 +1,5 @@
 # ─── Stage 1: Install dependencies ───────────────────────────────────────────
-FROM node:22-alpine AS deps
+FROM node:24-alpine AS deps
 
 RUN apk add --no-cache libc6-compat python3 make g++
 WORKDIR /app
@@ -8,26 +8,28 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # ─── Stage 2: Build the Next.js app ──────────────────────────────────────────
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 # Exact source commit, passed by cloudbuild.yaml (or docker --build-arg).
 # Baked into the client bundle so the UI can show which build is running.
 ARG GIT_SHA=""
+ARG BUILD_TIME=""
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # Disable Next.js telemetry during build
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_SKIP_BUILD_VALIDATION=1
-ENV NODE_OPTIONS=--max-old-space-size=1536
+ENV NODE_OPTIONS=--max-old-space-size=4096
 ENV NEXT_PUBLIC_GIT_SHA=${GIT_SHA}
+ENV NEXT_PUBLIC_BUILD_TIME=${BUILD_TIME}
 
 # next.config.ts sets output: "standalone" — this produces .next/standalone/server.js
 RUN npm run build
 
-# ─── Stage 3: Production runtime (minimal image) ─────────────────────────────
-FROM node:22-alpine AS runner
+# ─── Stage 3: Production runtime (minimal image, OpenSSL 3.5+ for TLS 1.3 X25519MLKEM768) ──
+FROM node:24-alpine AS runner
 
 WORKDIR /app
 

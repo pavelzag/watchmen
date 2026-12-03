@@ -94,6 +94,7 @@ describe("lib/shirudo/tpm-verify", () => {
 
     const ok = verifyShirudoKeepaliveQuote(quoteRaw, bodyString);
     expect(ok.verified).toBe(true);
+    expect(ok.algorithm).toBe("ECDSA-P256-SHA256");
     expect(ok.resetCount).toBe(9);
     expect(ok.clock).toBe("42000");
     expect(ok.akName).toMatch(/^000b[0-9a-f]{64}$/);

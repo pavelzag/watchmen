@@ -7,8 +7,10 @@ import { useMockAwsData } from "@/lib/aws/client"; // Added AWS
 import { sql, ensureGcpSnapshotTable, ensureAwsSnapshotTable, ensureComplianceTables } from "@/lib/db";
 import { runSoc2 } from "@/lib/compliance/soc2";
 import { runIso27001 } from "@/lib/compliance/iso27001";
+import { runGcpPqc } from "@/lib/compliance/pqc";
 import { runAwsSoc2 } from "@/lib/compliance/aws-soc2"; // Added AWS
 import { runAwsIso27001 } from "@/lib/compliance/aws-iso27001"; // Added AWS
+import { runAwsPqc } from "@/lib/compliance/aws-pqc";
 import type { ComplianceCategory, ComplianceReport } from "@/lib/compliance/types";
 
 function namespaceCategories(categories: ComplianceCategory[], cloud: "gcp" | "aws"): ComplianceCategory[] {
@@ -57,10 +59,18 @@ export async function GET(req: NextRequest) {
 
     let report: ComplianceReport;
     const gcpReport = gcpSnapshot
-      ? (standard === "iso27001" ? runIso27001(gcpSnapshot) : runSoc2(gcpSnapshot))
+      ? (standard === "iso27001"
+          ? runIso27001(gcpSnapshot)
+          : standard === "pqc"
+            ? runGcpPqc(gcpSnapshot)
+            : runSoc2(gcpSnapshot))
       : null;
     const awsReport = awsSnapshot
-      ? (standard === "iso27001" ? runAwsIso27001(awsSnapshot) : runAwsSoc2(awsSnapshot))
+      ? (standard === "iso27001"
+          ? runAwsIso27001(awsSnapshot)
+          : standard === "pqc"
+            ? runAwsPqc(awsSnapshot)
+            : runAwsSoc2(awsSnapshot))
       : null;
 
     if (!gcpReport && !awsReport) {

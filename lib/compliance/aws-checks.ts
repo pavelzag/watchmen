@@ -24,9 +24,9 @@ export function checkAwsAdminUsers(snapshot: AwsSnapshot): Pick<ControlResult, "
 export function checkAwsStaleAccessKeys(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
   const now = new Date();
   const ninetyDays = 90 * 24 * 60 * 60 * 1000;
-  const evidence = snapshot.iamUsers
+  const evidence = (snapshot.iamUsers ?? [])
     .filter((u) =>
-      u.accessKeys.some((k) => {
+      (u.accessKeys ?? []).some((k) => {
         if (k.status !== "Active") return false;
         if (!k.lastUsedDate) return false;
         return now.getTime() - new Date(k.lastUsedDate).getTime() > ninetyDays;
@@ -38,8 +38,8 @@ export function checkAwsStaleAccessKeys(snapshot: AwsSnapshot): Pick<ControlResu
 
 /** IAM users with more than one active access key. */
 export function checkAwsMultipleActiveKeys(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.iamUsers
-    .filter((u) => u.accessKeys.filter((k) => k.status === "Active").length > 1)
+  const evidence = (snapshot.iamUsers ?? [])
+    .filter((u) => (u.accessKeys ?? []).filter((k) => k.status === "Active").length > 1)
     .map((u) => ({ name: u.userName, projectId: u.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
 }
@@ -62,7 +62,7 @@ export function checkAwsPublicS3(snapshot: AwsSnapshot): Pick<ControlResult, "st
 
 /** S3 buckets without server-side encryption. */
 export function checkAwsS3Encryption(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.s3Buckets
+  const evidence = (snapshot.s3Buckets ?? [])
     .filter((b) => b.encryption === "None")
     .map((b) => ({ name: b.bucketName, projectId: b.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -147,7 +147,7 @@ export function checkAwsPublicRds(snapshot: AwsSnapshot): Pick<ControlResult, "s
 
 /** RDS instances without storage encryption. */
 export function checkAwsRdsEncryption(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.rdsInstances
+  const evidence = (snapshot.rdsInstances ?? [])
     .filter((d) => !d.storageEncrypted)
     .map((d) => ({ name: d.dbInstanceIdentifier, projectId: d.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -181,7 +181,7 @@ export function checkAwsPublicRedshift(snapshot: AwsSnapshot): Pick<ControlResul
 
 /** Redshift clusters without encryption. */
 export function checkAwsRedshiftEncryption(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.redshiftClusters
+  const evidence = (snapshot.redshiftClusters ?? [])
     .filter((c) => !c.encrypted)
     .map((c) => ({ name: c.clusterIdentifier, projectId: c.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -191,7 +191,7 @@ export function checkAwsRedshiftEncryption(snapshot: AwsSnapshot): Pick<ControlR
 
 /** Secrets without rotation enabled. */
 export function checkAwsSecretsRotation(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
-  const evidence = snapshot.secrets
+  const evidence = (snapshot.secrets ?? [])
     .filter((s) => !s.rotationEnabled)
     .map((s) => ({ name: s.name, projectId: s.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
@@ -232,4 +232,46 @@ export function checkAwsSnsPublicPublish(snapshot: AwsSnapshot): Pick<ControlRes
     )
     .map((t) => ({ name: t.topicName, projectId: t.accountId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
+}
+
+// ── ELB / TLS & Post-Quantum Readiness ────────────────────────────────────
+
+function isTlsListener(listener: { protocol: string; sslPolicy?: string }): boolean {
+  const proto = listener.protocol.toUpperCase();
+  return proto === "HTTPS" || proto === "TLS" || Boolean(listener.sslPolicy);
+}
+
+export function classifyAwsSslPolicy(sslPolicy?: string): "pqc" | "tls13" | "legacy" {
+  if (!sslPolicy) return "legacy";
+  const upper = sslPolicy.toUpperCase();
+  if (upper.includes("TLS13") && upper.includes("-PQ-")) return "pqc";
+  if (upper.includes("TLS13")) return "tls13";
+  return "legacy";
+}
+
+/**
+ * ALB/NLB HTTPS & TLS listeners should use a TLS 1.3 hybrid PQC security policy
+ * (e.g. ELBSecurityPolicy-TLS13-1-3-PQ-2025-09 for ML-KEM key exchange).
+ */
+export function checkAwsLoadBalancerPqcTls(snapshot: AwsSnapshot): Pick<ControlResult, "status" | "evidence"> {
+  const legacy: { name: string; projectId: string }[] = [];
+  const tls13WithoutPq: { name: string; projectId: string }[] = [];
+
+  for (const lb of snapshot.loadBalancers ?? []) {
+    const tlsListeners = (lb.listeners ?? []).filter(isTlsListener);
+    if (tlsListeners.length === 0) continue;
+
+    const hasLegacy = tlsListeners.some((l) => classifyAwsSslPolicy(l.sslPolicy) === "legacy");
+    const hasTls13NoPq = tlsListeners.some((l) => classifyAwsSslPolicy(l.sslPolicy) === "tls13");
+
+    if (hasLegacy) {
+      legacy.push({ name: lb.name, projectId: lb.accountId });
+    } else if (hasTls13NoPq) {
+      tls13WithoutPq.push({ name: lb.name, projectId: lb.accountId });
+    }
+  }
+
+  if (legacy.length > 0) return result("fail", legacy);
+  if (tls13WithoutPq.length > 0) return result("warning", tls13WithoutPq);
+  return pass();
 }

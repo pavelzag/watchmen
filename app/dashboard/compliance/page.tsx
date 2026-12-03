@@ -114,6 +114,11 @@ const CONTROL_RESOURCE_PAGE: Record<string, string> = {
   "A.8.20.d": "clusters",
   "A.8.21.a": "cloud-sql",
   "A.8.24.a": "cloud-sql",
+  // PQC Readiness
+  "PQC-KEM.2": "cloud-sql",
+  "PQC-ID.1": "service-accounts",
+  "PQC-ID.2": "service-accounts",
+  "PQC-ID.3": "clusters",
 };
 
 // ── Reference links ───────────────────────────────────────────────────────
@@ -149,8 +154,24 @@ const ISO27001_URL: Record<string, string> = {
   "A.8.24": `${ISMS_BASE}/8-24-use-of-cryptography-2022/`,
 };
 
+const NIST_PQC_URL: Record<string, string> = {
+  "PQC-KEM": "https://csrc.nist.gov/pubs/fips/203/final",
+  "PQC-ID": "https://csrc.nist.gov/pubs/fips/204/final",
+  "PQC-SYM": "https://csrc.nist.gov/pubs/ir/8547/ipd",
+};
+
+function standardDisplayName(standard: Standard): string {
+  if (standard === "iso27001") return "ISO 27001:2022";
+  if (standard === "pqc") return "NIST PQC Readiness";
+  return "SOC 2 Type II";
+}
+
 function controlRefUrl(controlId: string, standard: Standard): string | undefined {
   const rawControlId = controlId.replace(/^(gcp|aws):/, "");
+  if (standard === "pqc") {
+    const base = rawControlId.replace(/\.\d+$/, "");
+    return NIST_PQC_URL[base];
+  }
   const base = rawControlId.replace(/\.[a-z]$/, "");
   return standard === "soc2" ? SOC2_AICPA_URL[base] : ISO27001_URL[base];
 }
@@ -400,7 +421,7 @@ function PrintableComplianceReport({
   suppressed: number;
 }) {
   const controls = categories.flatMap((category) => category.controls);
-  const standardLabel = standard === "soc2" ? "SOC 2 Type II" : "ISO 27001:2022";
+  const standardLabel = standardDisplayName(standard);
   const cloudLabel = cloudFilter === "all" ? "AWS and GCP" : cloudFilter.toUpperCase();
   const statusLabel = statusFilter === "all" ? "All statuses" : statusFilter.toUpperCase();
   const generatedAt = new Date(report.generatedAt).toLocaleString();
@@ -640,7 +661,13 @@ function ControlDrawer({
                 className="inline-flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
               >
                 <ExternalLink className="w-3 h-3" />
-                View {standard === "iso27001" ? "ISO 27001:2022 Annex A" : "AICPA Trust Services Criteria"} reference
+                View{" "}
+                {standard === "iso27001"
+                  ? "ISO 27001:2022 Annex A"
+                  : standard === "pqc"
+                    ? "NIST Post-Quantum Cryptography"
+                    : "AICPA Trust Services Criteria"}{" "}
+                reference
               </a>
             </div>
           )}
@@ -707,7 +734,7 @@ function ControlCard({
           title: control.title,
           description: control.description,
           evidence: control.evidence,
-          standard: standard === "iso27001" ? "ISO 27001:2022" : "SOC 2 Type II",
+          standard: standardDisplayName(standard),
           demoCredentials: (() => {
             const browserAI = getActiveBrowserAIKey();
             return browserAI ? { aiKey: browserAI.key, aiProvider: browserAI.provider } : undefined;
@@ -801,7 +828,13 @@ function ControlCard({
                 href={refUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                title={standard === "iso27001" ? "View ISO 27001:2022 Annex A control" : "View AICPA Trust Services Criteria"}
+                title={
+                  standard === "iso27001"
+                    ? "View ISO 27001:2022 Annex A control"
+                    : standard === "pqc"
+                      ? "View NIST PQC standard reference"
+                      : "View AICPA Trust Services Criteria"
+                }
                 className="px-1.5 py-0.5 rounded text-xs font-mono bg-slate-700/60 text-slate-300 hover:bg-slate-600/60 hover:text-white transition-colors underline decoration-slate-600 underline-offset-2"
               >
                 {rawControlId}
@@ -949,7 +982,7 @@ function ControlCard({
                 onClick={() =>
                   onCreatePr(
                     remediationTargetFromComplianceControl(control, {
-                      standard: standard === "iso27001" ? "ISO 27001:2022" : "SOC 2 Type II",
+                      standard: standardDisplayName(standard),
                       categoryName,
                       aiRecommendation: rec.text ?? undefined,
                     })
@@ -968,7 +1001,7 @@ function ControlCard({
                 onClick={() =>
                   onSendToCli(
                     handoffIssueFromComplianceControl(control, {
-                      standard: standard === "iso27001" ? "ISO 27001:2022" : "SOC 2 Type II",
+                      standard: standardDisplayName(standard),
                       categoryName,
                       aiRecommendation: rec.text ?? undefined,
                     })
@@ -1129,11 +1162,12 @@ function CategorySection({
 
 // ── Page ──────────────────────────────────────────────────────────────────
 
-type Standard = "soc2" | "iso27001";
+type Standard = "soc2" | "iso27001" | "pqc";
 
 const STANDARDS: { id: Standard; label: string; sublabel: string }[] = [
   { id: "soc2", label: "SOC 2", sublabel: "Type II" },
   { id: "iso27001", label: "ISO 27001", sublabel: "2022" },
+  { id: "pqc", label: "PQC", sublabel: "NIST" },
 ];
 
 export default function CompliancePage() {
@@ -1590,7 +1624,7 @@ export default function CompliancePage() {
       isOpen={Boolean(cliModalIssues)}
       onClose={() => setCliModalIssues(null)}
       issues={cliModalIssues ?? []}
-      contextLabel={`${standard === "iso27001" ? "ISO 27001" : "SOC 2"} Compliance Controls`}
+      contextLabel={`${standard === "iso27001" ? "ISO 27001" : standard === "pqc" ? "NIST PQC" : "SOC 2"} Compliance Controls`}
     />
     </>
   );

@@ -23,6 +23,7 @@ import {
   checkAwsPublicSecrets,
   checkAwsLambdaPublicPolicy,
   checkAwsSnsPublicPublish,
+  checkAwsLoadBalancerPqcTls,
 } from "./aws-checks";
 
 // ── CC6 — Logical and Physical Access Controls ─────────────────────────────
@@ -163,6 +164,14 @@ function buildC1Controls(snapshot: AwsSnapshot): ControlResult[] {
       "high",
       "Enable cluster encryption in Redshift. Existing clusters require creating a new encrypted cluster and migrating data.",
       checkAwsRedshiftEncryption(snapshot)
+    ),
+    makeControl(
+      "C1.2.c",
+      "Load Balancer TLS 1.3 & Hybrid PQC Policy",
+      "ALB/NLB HTTPS and TLS listeners must encrypt traffic in transit using TLS 1.3 and hybrid post-quantum key exchange (ML-KEM) policies.",
+      "high",
+      "Update ALB/NLB listeners to ELBSecurityPolicy-TLS13-1-3-PQ-2025-09 (or TLS13-1-2-PQ-2025-09).",
+      checkAwsLoadBalancerPqcTls(snapshot)
     ),
   ];
 }
