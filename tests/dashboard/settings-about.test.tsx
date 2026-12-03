@@ -22,7 +22,7 @@ describe("SettingsClient About tab", () => {
         <SettingsClient
           isDemoUser={false}
           deploymentInfo={{
-            version: "0.10.0",
+            version: "0.11.0",
             branch: "master",
             commitSha: "abc1234",
             fullCommitSha: "abc1234def5678901234567890abcdef12345678",
@@ -37,7 +37,7 @@ describe("SettingsClient About tab", () => {
     fireEvent.click(aboutTab);
 
     expect(await screen.findByText("Watchmen Cloud Security Platform")).toBeInTheDocument();
-    expect(screen.getByText("v0.10.0")).toBeInTheDocument();
+    expect(screen.getByText("v0.11.0")).toBeInTheDocument();
     expect(screen.getByText("abc1234")).toBeInTheDocument();
     expect(screen.getByText("abc1234def5678901234567890abcdef12345678")).toBeInTheDocument();
     expect(screen.getByText("2026-12-03T12:00:00.000Z")).toBeInTheDocument();
