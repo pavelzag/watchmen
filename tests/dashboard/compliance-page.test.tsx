@@ -10,7 +10,7 @@ function renderPage() {
   );
 }
 
-describe("CompliancePage PR & CLI handoff", () => {
+describe("CompliancePage PR remediation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
@@ -64,27 +64,20 @@ describe("CompliancePage PR & CLI handoff", () => {
     }) as unknown as typeof fetch;
   });
 
-  it("opens RemediateModal from Create PR and PushToCliModal from Send to CLI", async () => {
+  it("opens RemediateModal from Create PR and does not render Send to CLI", async () => {
     renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("No Public Storage Buckets")).toBeInTheDocument();
     });
 
+    expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
+
     const createPrButtons = screen.getAllByRole("button", { name: /create pr/i });
     expect(createPrButtons.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(createPrButtons[0]);
     expect(await screen.findByText(/Select findings or attack paths to remediate/i)).toBeInTheDocument();
     expect(screen.getByText("CC6.1.a: No Public Storage Buckets")).toBeInTheDocument();
-
-    // Close RemediateModal if close button exists, or open Send to CLI in a clean render
-    const closeBtn = screen.queryByRole("button", { name: /close/i });
-    if (closeBtn) fireEvent.click(closeBtn);
-
-    const sendToCliButtons = screen.getAllByRole("button", { name: /send to cli/i });
-    expect(sendToCliButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(sendToCliButtons[0]);
-    expect(await screen.findByText(/Send SOC 2 Compliance Controls to CLI Task Queue/i)).toBeInTheDocument();
   });
 
   it("supports switching to the NIST PQC Readiness standard tab", async () => {

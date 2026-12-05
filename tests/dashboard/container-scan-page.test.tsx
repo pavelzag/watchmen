@@ -118,7 +118,7 @@ describe("ContainerScanPage", () => {
     expect(screen.queryByText(/GCP Container Analysis is not enabled/i)).not.toBeInTheDocument();
   });
 
-  it("filters by name/CVE/date/severity, paginates results, and opens Send to CLI & Create PR modals", async () => {
+  it("filters by name/CVE/date/severity, paginates results, and opens Create PR modal", async () => {
     const now = Date.now();
     const images = Array.from({ length: 12 }, (_, idx) => ({
       imageRef: `europe-west3-docker.pkg.dev/acme-prod/cms/svc-${idx + 1}@sha256:${idx + 1}`,
@@ -186,11 +186,7 @@ describe("ContainerScanPage", () => {
     expect(screen.getByText("Showing 1–1 of 1")).toBeInTheDocument();
     expect(screen.getByText("svc-1:v1.0.0")).toBeInTheDocument();
 
-    // Open Send to CLI modal
-    const sendToCliBtns = screen.getAllByRole("button", { name: /send to cli/i });
-    fireEvent.click(sendToCliBtns[0]);
-    expect(await screen.findByText(/Send Container CVEs to CLI Task Queue/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
 
     // Open Create PR modal
     const createPrBtns = screen.getAllByRole("button", { name: /create pr/i });

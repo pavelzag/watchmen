@@ -101,12 +101,17 @@ export default function CliApiTokensCard({ isDemoUser }: { isDemoUser: boolean }
     mcpClientTab === "opencode"
       ? JSON.stringify(
           {
+            $schema: "https://opencode.ai/config.json",
             mcp: {
-              watchmen: {
-                type: "remote",
-                url: `${origin}/api/mcp`,
-                headers: {
-                  Authorization: `Bearer ${tokenPlaceholder}`,
+              servers: {
+                watchmen: {
+                  type: "remote",
+                  url: `${origin}/api/mcp`,
+                  oauth: false,
+                  protocol: "legacy",
+                  headers: {
+                    Authorization: "Bearer {env:WATCHMEN_API_TOKEN}",
+                  },
                 },
               },
             },
@@ -144,10 +149,10 @@ export default function CliApiTokensCard({ isDemoUser }: { isDemoUser: boolean }
     <div className="space-y-4">
       <div>
         <h2 className="text-xs font-bold uppercase tracking-widest" style={{ color: "var(--border-dim)" }}>
-          CLI & MCP Personal API Tokens
+          MCP &amp; API Personal Tokens
         </h2>
         <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
-          Scoped <code className="px-1 py-0.5 rounded bg-slate-900 text-sky-300 font-mono">wm_...</code> bearer tokens for fetching and updating Watchmen CLI Handoff tasks from OpenCode, Claude Code, Codex, or scripts.
+          Scoped <code className="px-1 py-0.5 rounded bg-slate-900 text-sky-300 font-mono">wm_...</code> bearer tokens for querying cloud findings, attack paths, compliance, runtime security, and triggering scans via Watchmen MCP from OpenCode, Claude Code, Codex, or scripts.
         </p>
       </div>
 
@@ -161,9 +166,9 @@ export default function CliApiTokensCard({ isDemoUser }: { isDemoUser: boolean }
               <Terminal className="w-4 h-4" />
             </div>
             <div>
-              <span className="text-sm font-bold text-emerald-400">Watchmen Handoff API</span>
+              <span className="text-sm font-bold text-emerald-400">Watchmen MCP &amp; API Access</span>
               <p className="text-xs font-mono" style={{ color: "var(--text-muted)" }}>
-                GET / POST / PATCH /api/handoff/tasks · v0.10
+                POST /api/mcp · Streamable HTTP MCP · v0.11
               </p>
             </div>
           </div>
@@ -174,7 +179,7 @@ export default function CliApiTokensCard({ isDemoUser }: { isDemoUser: boolean }
 
         {isDemoUser ? (
           <p className="text-xs font-mono text-amber-300/90">
-            Personal API tokens are disabled in Demo mode. Sign in with your own account to create CLI tokens.
+            Personal API tokens are disabled in Demo mode. Sign in with your own account to create MCP &amp; API tokens.
           </p>
         ) : (
           <>
@@ -239,7 +244,7 @@ export default function CliApiTokensCard({ isDemoUser }: { isDemoUser: boolean }
               </div>
             ) : activeTokens.length === 0 ? (
               <p className="text-xs font-mono text-slate-500">
-                No active tokens yet. Generate one to let local CLI agents pull and update Watchmen tasks.
+                No active tokens yet. Generate one to connect OpenCode, Claude Code, Codex, or scripts to Watchmen MCP.
               </p>
             ) : (
               <div className="divide-y divide-slate-800 border border-slate-800 rounded-lg overflow-hidden">

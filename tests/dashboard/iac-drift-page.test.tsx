@@ -10,7 +10,7 @@ function renderPage() {
   );
 }
 
-describe("IacDriftPage PR & CLI handoff", () => {
+describe("IacDriftPage PR remediation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
@@ -48,7 +48,7 @@ describe("IacDriftPage PR & CLI handoff", () => {
     }) as unknown as typeof fetch;
   });
 
-  it("opens RemediateModal and PushToCliModal for detected drift items", async () => {
+  it("opens RemediateModal for detected drift items without Send to CLI", async () => {
     renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: /load sample/i }));
@@ -58,17 +58,11 @@ describe("IacDriftPage PR & CLI handoff", () => {
       expect(screen.getByText("shadow-bucket")).toBeInTheDocument();
     });
 
+    expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
+
     const createPrButtons = screen.getAllByRole("button", { name: /create pr/i });
     expect(createPrButtons.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(createPrButtons[0]);
     expect(await screen.findByText(/Phantom google_storage_bucket: shadow-bucket/i)).toBeInTheDocument();
-
-    const closeBtn = screen.queryByRole("button", { name: /close/i });
-    if (closeBtn) fireEvent.click(closeBtn);
-
-    const sendToCliButtons = screen.getAllByRole("button", { name: /send to cli/i });
-    expect(sendToCliButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(sendToCliButtons[0]);
-    expect(await screen.findByText(/Send IaC Drift Items to CLI Task Queue/i)).toBeInTheDocument();
   });
 });

@@ -17,7 +17,6 @@ import {
   Shield,
   X,
   GitPullRequest,
-  Terminal,
 } from "lucide-react";
 import {
   filterLatestPerApplication,
@@ -35,7 +34,6 @@ import { getActiveBrowserAIKey } from "@/lib/ai/browser-ai-keys";
 import { linkifyText } from "@/lib/utils/linkify";
 import CopyAiResponseButton from "@/components/CopyAiResponseButton";
 import CopyTextButton from "@/components/CopyTextButton";
-import PushToCliModal from "@/components/PushToCliModal";
 import TerminalSelect from "@/components/TerminalSelect";
 import RemediateModal from "@/app/dashboard/attack-paths/RemediateModal";
 import {
@@ -43,11 +41,6 @@ import {
   remediationTargetsFromContainerImage,
   type RemediationTarget,
 } from "@/lib/github/remediation-targets";
-import {
-  handoffIssueFromContainerCve,
-  type HandoffIssueItem,
-  type HandoffRemediationMode,
-} from "@/lib/handoff/tasks";
 import { useDemoMode } from "@/components/DemoModeProvider";
 
 const DEMO_AI_DISABLED_MESSAGE =
@@ -183,12 +176,10 @@ function CveRow({
   cve,
   result,
   onCreatePr,
-  onSendToCli,
 }: {
   cve: ContainerVulnerability;
   result: ImageScanResult;
   onCreatePr: (targets: RemediationTarget[]) => void;
-  onSendToCli: (issues: HandoffIssueItem[]) => void;
 }) {
   const s = SEV_STYLES[cve.severity];
   const [rec, setRec] = useState<RecState>({ loading: false, text: null, error: null });
@@ -295,7 +286,7 @@ function CveRow({
         </div>
       </div>
 
-      {/* Actions: ASK AI, Create PR, Send to CLI */}
+      {/* Actions: ASK AI, Create PR */}
       <div className="mt-2 pl-[42px] pr-4">
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -351,27 +342,6 @@ function CveRow({
               Create PR
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() =>
-              onSendToCli([
-                handoffIssueFromContainerCve({
-                  imageRef: result.imageRef,
-                  imageName: result.imageName,
-                  cloud: result.cloud,
-                  accountId: result.accountId,
-                  cve,
-                  aiRecommendation: rec.text ?? undefined,
-                }),
-              ])
-            }
-            className="flex items-center gap-1 text-[10px] font-medium transition-all duration-150 rounded px-2 py-0.5 font-mono border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/10"
-            title="Send this CVE to OpenCode, Claude Code, or Codex"
-          >
-            <Terminal className="w-2.5 h-2.5" />
-            Send to CLI
-          </button>
         </div>
 
         {rec.error && (
@@ -421,7 +391,6 @@ function ImageCard({
   demoMode,
   onScanImage,
   onCreatePr,
-  onSendToCli,
 }: {
   result: ImageScanResult;
   selectedSeverities: SelectableSeverity[];
@@ -431,7 +400,6 @@ function ImageCard({
   demoMode: boolean;
   onScanImage: (imageRef: string, force: boolean) => void;
   onCreatePr: (targets: RemediationTarget[]) => void;
-  onSendToCli: (issues: HandoffIssueItem[], defaultMode?: HandoffRemediationMode) => void;
 }) {
   const imageLevelMatch =
     !searchNeedle ||
@@ -595,59 +563,6 @@ function ImageCard({
               Create PR
             </button>
           )}
-          {sortedVulns.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  const envAccounts = result.duplicates?.length
-                    ? [...new Set(result.duplicates.map((d) => d.accountId).filter(Boolean))]
-                    : [result.accountId];
-                  onSendToCli(
-                    sortedVulns.map((cve) =>
-                      handoffIssueFromContainerCve({
-                        imageRef: result.imageRef,
-                        imageName: result.imageName,
-                        cloud: result.cloud,
-                        accountId: envAccounts.join(", "),
-                        cve,
-                      })
-                    )
-                  );
-                }}
-                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border border-emerald-500/35 text-emerald-300 rounded hover:bg-emerald-500/10 transition-colors"
-                title="Send this image's CVEs to AI / CLI Queue"
-              >
-                <Terminal className="w-3 h-3" />
-                Send to CLI
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const envAccounts = result.duplicates?.length
-                    ? [...new Set(result.duplicates.map((d) => d.accountId).filter(Boolean))]
-                    : [result.accountId];
-                  onSendToCli(
-                    sortedVulns.map((cve) =>
-                      handoffIssueFromContainerCve({
-                        imageRef: result.imageRef,
-                        imageName: result.imageName,
-                        cloud: result.cloud,
-                        accountId: envAccounts.join(", "),
-                        cve,
-                      })
-                    ),
-                    "shirudo_shield"
-                  );
-                }}
-                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border border-violet-500/35 text-violet-300 rounded hover:bg-violet-500/10 transition-colors"
-                title="Generate a Shirudo live shield (upatch) for this image's CVEs via CLI"
-              >
-                <Shield className="w-3 h-3" />
-                Shield
-              </button>
-            </>
-          )}
           {canTrivyScan && (
             <button
               type="button"
@@ -697,7 +612,6 @@ function ImageCard({
                   cve={cve}
                   result={result}
                   onCreatePr={onCreatePr}
-                  onSendToCli={onSendToCli}
                 />
               ))}
               {sortedVulns.length > CVE_PAGE_SIZE && (
@@ -768,12 +682,8 @@ export default function ContainerScanPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  // PR & CLI handoff modals
+  // PR remediation modal
   const [remediateTargets, setRemediateTargets] = useState<RemediationTarget[] | null>(null);
-  const [cliModalState, setCliModalState] = useState<{
-    issues: HandoffIssueItem[];
-    defaultRemediationMode?: HandoffRemediationMode;
-  } | null>(null);
 
   async function load() {
     setLoading(true);
@@ -1070,7 +980,7 @@ export default function ContainerScanPage() {
     0
   );
 
-  // Matching CVEs across filtered images (for header Create PR & Send to CLI buttons)
+  // Matching CVEs across filtered images (for header Create PR button)
   const visibleCvePairs = useMemo(() => {
     const pairs: Array<{ result: ImageScanResult; cve: ContainerVulnerability }> = [];
     for (const r of filteredAndSorted) {
@@ -1160,60 +1070,6 @@ export default function ContainerScanPage() {
               <GitPullRequest className="w-3.5 h-3.5" />
               Create PR
             </button>
-          )}
-          {visibleCvePairs.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  setCliModalState({
-                    issues: visibleCvePairs.map(({ result, cve }) => {
-                      const envAccounts = result.duplicates?.length
-                        ? [...new Set(result.duplicates.map((d) => d.accountId).filter(Boolean))]
-                        : [result.accountId];
-                      return handoffIssueFromContainerCve({
-                        imageRef: result.imageRef,
-                        imageName: result.imageName,
-                        cloud: result.cloud,
-                        accountId: envAccounts.join(", "),
-                        cve,
-                      });
-                    }),
-                    defaultRemediationMode: "iac",
-                  })
-                }
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-widest border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 transition-all"
-                title="Send visible CVEs to OpenCode, Claude Code, or Codex"
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                Send to CLI
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setCliModalState({
-                    issues: visibleCvePairs.map(({ result, cve }) => {
-                      const envAccounts = result.duplicates?.length
-                        ? [...new Set(result.duplicates.map((d) => d.accountId).filter(Boolean))]
-                        : [result.accountId];
-                      return handoffIssueFromContainerCve({
-                        imageRef: result.imageRef,
-                        imageName: result.imageName,
-                        cloud: result.cloud,
-                        accountId: envAccounts.join(", "),
-                        cve,
-                      });
-                    }),
-                    defaultRemediationMode: "shirudo_shield",
-                  })
-                }
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-widest border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 transition-all"
-                title="Generate Shirudo live shields (upatch) for visible CVEs via CLI"
-              >
-                <Shield className="w-3.5 h-3.5" />
-                Shield (Shirudo)
-              </button>
-            </>
           )}
           {trivyAvailable && unscannedGcpCount > 0 && (
             <button
@@ -1538,9 +1394,6 @@ export default function ContainerScanPage() {
                   demoMode={demoMode}
                   onScanImage={(ref, force) => void runTrivyScan([ref], force)}
                   onCreatePr={(targets) => setRemediateTargets(targets)}
-                  onSendToCli={(issues, defaultRemediationMode = "iac") =>
-                    setCliModalState({ issues, defaultRemediationMode })
-                  }
                 />
               ))}
             </div>
@@ -1628,14 +1481,6 @@ export default function ContainerScanPage() {
           onClose={() => setRemediateTargets(null)}
         />
       )}
-
-      <PushToCliModal
-        isOpen={Boolean(cliModalState)}
-        onClose={() => setCliModalState(null)}
-        issues={cliModalState?.issues ?? []}
-        contextLabel="Container CVEs"
-        defaultRemediationMode={cliModalState?.defaultRemediationMode ?? "iac"}
-      />
     </div>
   );
 }
