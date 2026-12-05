@@ -115,9 +115,20 @@ export function parseTrivyReport(rawJson: string): {
   return { vulnerabilities, summary };
 }
 
+let cachedAvailableBin: string | null = null;
+
+export function resetTrivyAvailabilityCache(): void {
+  cachedAvailableBin = null;
+}
+
 export async function isTrivyAvailable(): Promise<boolean> {
+  const bin = getTrivyBin();
+  if (cachedAvailableBin === bin) {
+    return true;
+  }
   try {
-    await execFileAsync(getTrivyBin(), ["--version"], { timeout: 5000 });
+    await execFileAsync(bin, ["--version"], { timeout: 15_000 });
+    cachedAvailableBin = bin;
     return true;
   } catch {
     return false;

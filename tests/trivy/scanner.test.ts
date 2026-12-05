@@ -10,12 +10,14 @@ import {
   isTrivyAvailable,
   isValidImageRef,
   parseTrivyReport,
+  resetTrivyAvailabilityCache,
   scanImageWithTrivy,
 } from "@/lib/trivy/scanner";
 
 describe("Trivy scanner", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetTrivyAvailabilityCache();
   });
 
   it("validates container image references strictly", () => {
@@ -93,10 +95,13 @@ describe("Trivy scanner", () => {
     ]);
   });
 
-  it("checks trivy binary availability cleanly", async () => {
+  it("checks trivy binary availability cleanly and caches positive detection", async () => {
     mockExecFile.mockImplementation((_bin, _args, _opts, cb) => cb(null, { stdout: "Version: 0.76.2", stderr: "" }));
     expect(await isTrivyAvailable()).toBe(true);
+    expect(await isTrivyAvailable()).toBe(true);
+    expect(mockExecFile).toHaveBeenCalledTimes(1);
 
+    resetTrivyAvailabilityCache();
     mockExecFile.mockImplementation((_bin, _args, _opts, cb) => cb(new Error("ENOENT")));
     expect(await isTrivyAvailable()).toBe(false);
   });
