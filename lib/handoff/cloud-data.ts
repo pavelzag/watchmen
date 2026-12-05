@@ -10,7 +10,16 @@ import { ensureAwsSnapshotTable, ensureGcpSnapshotTable, sql } from "@/lib/db";
 import { computeFindings } from "@/lib/findings";
 import { fetchGcpSnapshot } from "@/lib/gcp";
 import { computeAttackPaths, type AttackPath } from "@/lib/gcp/attack-paths";
-import { isGcpAdcEnabled } from "@/lib/gcp/client";
+import { getGcpAccessToken, isGcpAdcEnabled, resetGcpScanWarnings, getGcpScanWarnings } from "@/lib/gcp/client";
+import { getGcpContainerVulnerabilities, normalizeImageUri } from "@/lib/gcp/container-analysis";
+import { resolveGcpContainerScanContext } from "@/lib/gcp/container-scan-auth";
+import { getAwsRegions } from "@/lib/aws/client";
+import { getAwsContainerVulnerabilities } from "@/lib/aws/ecr-scanning";
+import { getGhcrVulnerabilities } from "@/lib/github/ghcr-scanning";
+import { getDockerHubVulnerabilities } from "@/lib/dockerhub/dockerhub-scanning";
+import { getCachedContainerScans, mergeCachedTrivyScans, saveCachedContainerScan } from "@/lib/container-scan-cache";
+import { MAX_SCAN_API_BATCH, type ImageScanResult } from "@/lib/container-scanning";
+import { isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
 import type { GcpSnapshot, SecurityFinding } from "@/lib/gcp/types";
 
 export type CloudSnapshotResourceType =
@@ -404,5 +413,241 @@ export async function triggerGcpScanForMcp(userEmail: string) {
     ok: true,
     credentialMode,
     ...summarizeGcpForMcp(snapshot, snapshot.fetchedAt),
+  };
+}
+
+function sortContainerScanResults(results: ImageScanResult[]): ImageScanResult[] {
+  return [...results].sort((a, b) => {
+    if (b.summary.critical !== a.summary.critical) return b.summary.critical - a.summary.critical;
+    if (b.summary.high !== a.summary.high) return b.summary.high - a.summary.high;
+    if (b.summary.medium !== a.summary.medium) return b.summary.medium - a.summary.medium;
+    if (b.summary.low !== a.summary.low) return b.summary.low - a.summary.low;
+    return b.vulnerabilities.length - a.vulnerabilities.length;
+  });
+}
+
+export async function listContainerScansForMcp(
+  userEmail: string,
+  options: {
+    cloud?: "gcp" | "aws" | "ghcr" | "dockerhub" | "all";
+    projectId?: string;
+    severity?: string;
+    includeClean?: boolean;
+    limit?: number;
+  } = {}
+) {
+  const cloud = options.cloud ?? "all";
+  const projectId = options.projectId?.trim() || "";
+  const severity = options.severity?.trim().toLowerCase() || "all";
+  const includeClean = options.includeClean ?? false;
+  const limit =
+    typeof options.limit === "number" && Number.isFinite(options.limit)
+      ? Math.min(Math.max(Math.trunc(options.limit), 1), 100)
+      : 50;
+
+  resetGcpScanWarnings();
+
+  const wantsGcp = cloud === "gcp" || cloud === "all";
+  const wantsAws = cloud === "aws" || cloud === "all";
+  const wantsGhcr = cloud === "ghcr" || cloud === "all";
+  const wantsDockerHub = cloud === "dockerhub" || cloud === "all";
+
+  const trivyAvailable = wantsGcp ? await isTrivyAvailable() : false;
+  const skipContainerAnalysis =
+    trivyAvailable && process.env.GCP_ENABLE_CONTAINER_ANALYSIS !== "true";
+
+  const gcpCtx = wantsGcp ? await resolveGcpContainerScanContext({ email: userEmail }) : null;
+  const gcpProjects = gcpCtx?.projectIds ?? [];
+
+  const [gcpResults, awsResults, ghcrResults, dockerHubResults] = await Promise.all([
+    wantsGcp && gcpCtx?.authMode && gcpProjects.length > 0
+      ? Promise.all(
+          gcpProjects
+            .filter((pid) => !projectId || pid === projectId)
+            .map((pid) =>
+              skipContainerAnalysis
+                ? getGcpContainerVulnerabilities(pid, { skipContainerAnalysis: true })
+                : getGcpContainerVulnerabilities(pid)
+            )
+        ).then((lists) => mergeCachedTrivyScans(lists.flat()))
+      : Promise.resolve([] as ImageScanResult[]),
+    wantsAws
+      ? Promise.all(getAwsRegions().map((r) => getAwsContainerVulnerabilities(r))).then((lists) => lists.flat())
+      : Promise.resolve([] as ImageScanResult[]),
+    wantsGhcr ? getGhcrVulnerabilities(userEmail) : Promise.resolve([] as ImageScanResult[]),
+    wantsDockerHub ? getDockerHubVulnerabilities(userEmail) : Promise.resolve([] as ImageScanResult[]),
+  ]);
+
+  const sevSet =
+    severity === "all"
+      ? null
+      : new Set(severity.split(",").map((s) => s.trim()).filter(Boolean));
+
+  const allSorted = sortContainerScanResults([
+    ...gcpResults,
+    ...awsResults,
+    ...ghcrResults,
+    ...dockerHubResults,
+  ]).filter((img) => {
+    if (projectId && img.accountId !== projectId) return false;
+    if (sevSet) {
+      return img.vulnerabilities.some((v) => sevSet.has(v.severity.toLowerCase()));
+    }
+    if (!includeClean && img.scanStatus === "clean" && img.vulnerabilities.length === 0) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalBySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
+  for (const img of allSorted) {
+    totalBySeverity.critical += img.summary.critical;
+    totalBySeverity.high += img.summary.high;
+    totalBySeverity.medium += img.summary.medium;
+    totalBySeverity.low += img.summary.low;
+  }
+
+  const images = allSorted.slice(0, limit).map((img) => {
+    const filteredVulns = sevSet
+      ? img.vulnerabilities.filter((v) => sevSet.has(v.severity.toLowerCase()))
+      : img.vulnerabilities;
+    const cappedVulns = filteredVulns.slice(0, 100);
+    return {
+      imageRef: img.imageRef,
+      imageName: img.imageName,
+      cloud: img.cloud,
+      accountId: img.accountId,
+      scanner: img.scanner ?? null,
+      scanStatus: img.scanStatus ?? null,
+      scannedAt: img.scannedAt,
+      summary: img.summary,
+      vulnerabilities: cappedVulns,
+      vulnerabilitiesTruncated: filteredVulns.length > cappedVulns.length,
+    };
+  });
+
+  const warnings = getGcpScanWarnings().filter(
+    (w) =>
+      !(
+        trivyAvailable &&
+        w.service === "containeranalysis" &&
+        (w.code === "permission_denied" || w.code === "api_not_enabled")
+      )
+  );
+
+  return {
+    totalImages: allSorted.length,
+    totalBySeverity,
+    trivyAvailable,
+    gcpProjects,
+    warnings,
+    scannedAt: new Date().toISOString(),
+    images,
+  };
+}
+
+export async function triggerContainerScanForMcp(
+  userEmail: string,
+  options: {
+    imageRefs?: string[];
+    force?: boolean;
+  } = {}
+) {
+  const available = await isTrivyAvailable();
+  if (!available) {
+    throw new Error("Trivy binary is not available in this server runtime.");
+  }
+
+  const ctx = await resolveGcpContainerScanContext({ email: userEmail });
+  if (!ctx.authMode || ctx.projectIds.length === 0) {
+    throw new Error("No GCP credentials or projects configured to scan.");
+  }
+
+  const gcpLists = await Promise.all(
+    ctx.projectIds.map((pid) => getGcpContainerVulnerabilities(pid, { skipContainerAnalysis: true }))
+  );
+  const allGcpImages = gcpLists.flat();
+  const byNormRef = new Map<string, ImageScanResult>();
+  for (const img of allGcpImages) {
+    byNormRef.set(normalizeImageUri(img.imageRef), img);
+  }
+
+  const requestedRefs = (options.imageRefs ?? []).map((r) => r.trim()).filter(Boolean);
+  let targets: ImageScanResult[];
+  if (requestedRefs.length > 0) {
+    targets = [];
+    const seen = new Set<string>();
+    for (const ref of requestedRefs) {
+      const norm = normalizeImageUri(ref);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      const match = byNormRef.get(norm);
+      if (match) targets.push(match);
+    }
+  } else {
+    targets = allGcpImages.filter((img) => img.scanStatus === "unscanned");
+  }
+
+  targets = targets.slice(0, MAX_SCAN_API_BATCH);
+  const cachedMap = options.force
+    ? new Map()
+    : await getCachedContainerScans(targets.map((t) => t.imageRef));
+
+  const accessToken = await getGcpAccessToken();
+  const scanned: Array<{
+    imageRef: string;
+    accountId: string;
+    scanStatus: string;
+    summary: ImageScanResult["summary"];
+  }> = [];
+  const errors: Array<{ imageRef: string; error: string }> = [];
+
+  for (const target of targets) {
+    const norm = normalizeImageUri(target.imageRef);
+    const cached = cachedMap.get(norm);
+    if (cached) {
+      scanned.push({
+        imageRef: target.imageRef,
+        accountId: target.accountId,
+        scanStatus: cached.vulnerabilities.length > 0 ? "scanned" : "clean",
+        summary: cached.summary,
+      });
+      continue;
+    }
+
+    try {
+      const trivyOut = await scanImageWithTrivy({
+        imageRef: target.imageRef,
+        accessToken,
+      });
+      await saveCachedContainerScan({
+        imageRef: norm,
+        cloud: "gcp",
+        accountId: target.accountId,
+        scanner: "trivy",
+        vulnerabilities: trivyOut.vulnerabilities,
+        summary: trivyOut.summary,
+        scannedAt: trivyOut.scannedAt,
+      });
+      scanned.push({
+        imageRef: target.imageRef,
+        accountId: target.accountId,
+        scanStatus: trivyOut.vulnerabilities.length > 0 ? "scanned" : "clean",
+        summary: trivyOut.summary,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push({
+        imageRef: target.imageRef,
+        error: msg.split("\n")[0] || "Trivy scan failed",
+      });
+    }
+  }
+
+  return {
+    scannedCount: scanned.length,
+    errorCount: errors.length,
+    scanned,
+    errors,
   };
 }

@@ -104,6 +104,45 @@ export interface McpTaskClient {
     status?: string;
   }) => Promise<Record<string, unknown>>;
   triggerGcpScan?: () => Promise<Record<string, unknown>>;
+  listContainerScans?: (options: {
+    cloud?: "gcp" | "aws" | "ghcr" | "dockerhub" | "all";
+    projectId?: string;
+    severity?: string;
+    includeClean?: boolean;
+    limit?: number;
+  }) => Promise<{
+    totalImages: number;
+    totalBySeverity: { critical: number; high: number; medium: number; low: number };
+    trivyAvailable: boolean;
+    gcpProjects: string[];
+    scannedAt: string;
+    images: Array<{
+      imageRef: string;
+      imageName: string;
+      cloud: string;
+      accountId: string;
+      scanner: string | null;
+      scanStatus: string | null;
+      summary: { critical: number; high: number; medium: number; low: number };
+      vulnerabilities: Array<{
+        cveId: string;
+        severity: string;
+        packageName: string;
+        installedVersion: string;
+        fixedVersion?: string;
+        description: string;
+      }>;
+    }>;
+  }>;
+  triggerContainerScan?: (options: {
+    imageRefs?: string[];
+    force?: boolean;
+  }) => Promise<{
+    scannedCount: number;
+    errorCount: number;
+    scanned: Array<{ imageRef: string; accountId: string; scanStatus: string; summary: Record<string, number> }>;
+    errors: Array<{ imageRef: string; error: string }>;
+  }>;
 }
 
 export interface JsonRpcRequest {
@@ -427,6 +466,56 @@ export const WATCHMEN_MCP_TOOLS: McpToolDefinition[] = [
       properties: {},
     },
   },
+  {
+    name: "watchmen_list_container_scans",
+    description:
+      "List container image vulnerability scan results (Trivy / Container Analysis / ECR / GHCR / Docker Hub), sorted by critical and high CVE count.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cloud: {
+          type: "string",
+          enum: ["gcp", "aws", "ghcr", "dockerhub", "all"],
+          description: "Registry / cloud filter (defaults to all).",
+        },
+        projectId: {
+          type: "string",
+          description: "Optional GCP project ID or account filter.",
+        },
+        severity: {
+          type: "string",
+          description: "Comma-separated severities: critical, high, medium, low, or all (defaults to all).",
+        },
+        includeClean: {
+          type: "boolean",
+          description: "Include clean images with 0 vulnerabilities (defaults to false).",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum images to return (1-100, defaults to 50).",
+        },
+      },
+    },
+  },
+  {
+    name: "watchmen_scan_container_images",
+    description:
+      "Run an on-demand Trivy scan for unscanned or specified GCP Artifact Registry container images and persist results to Watchmen's cache.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        imageRefs: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional specific image references to scan (defaults to unscanned images, up to 15 per call).",
+        },
+        force: {
+          type: "boolean",
+          description: "Bypass cached Trivy results and re-scan (defaults to false).",
+        },
+      },
+    },
+  },
 ];
 
 function okResult(id: string | number | null, result: unknown): JsonRpcResponse {
@@ -732,6 +821,49 @@ export async function handleMcpJsonRpc(
         }
         const summary = await client.triggerGcpScan();
         return okResult(id, toolText(`GCP scan completed.\n${JSON.stringify(summary, null, 2)}`, summary));
+      }
+
+      if (name === "watchmen_list_container_scans") {
+        if (!client.listContainerScans) {
+          return okResult(id, toolText("Container scan queries are not supported by this MCP client.", undefined, true));
+        }
+        const cloud =
+          args.cloud === "gcp" || args.cloud === "aws" || args.cloud === "ghcr" || args.cloud === "dockerhub"
+            ? args.cloud
+            : "all";
+        const projectId = typeof args.projectId === "string" ? args.projectId : undefined;
+        const severity = typeof args.severity === "string" ? args.severity : "all";
+        const includeClean = typeof args.includeClean === "boolean" ? args.includeClean : false;
+        const limit = typeof args.limit === "number" ? args.limit : undefined;
+        const data = await client.listContainerScans({ cloud, projectId, severity, includeClean, limit });
+        const summaryText = data.images.length
+          ? `Found ${data.totalImages} container image(s) (critical=${data.totalBySeverity.critical}, high=${data.totalBySeverity.high}, medium=${data.totalBySeverity.medium}, low=${data.totalBySeverity.low}):\n` +
+            data.images
+              .map(
+                (img) =>
+                  `- [${img.accountId}] ${img.imageName} (${img.scanner ?? img.scanStatus ?? "unknown"}): critical=${img.summary.critical}, high=${img.summary.high}, medium=${img.summary.medium}, low=${img.summary.low}`
+              )
+              .join("\n")
+          : "No matching container image scan results found.";
+        return okResult(id, toolText(summaryText, data));
+      }
+
+      if (name === "watchmen_scan_container_images") {
+        if (!client.triggerContainerScan) {
+          return okResult(id, toolText("Container image scanning is not supported by this MCP client.", undefined, true));
+        }
+        const imageRefs = Array.isArray(args.imageRefs)
+          ? args.imageRefs.filter((r): r is string => typeof r === "string")
+          : undefined;
+        const force = typeof args.force === "boolean" ? args.force : false;
+        const result = await client.triggerContainerScan({ imageRefs, force });
+        return okResult(
+          id,
+          toolText(
+            `Scanned ${result.scannedCount} image(s) (${result.errorCount} error(s)).\n${JSON.stringify(result, null, 2)}`,
+            result
+          )
+        );
       }
 
       return errResult(id, -32601, `Unknown tool: ${name}`);

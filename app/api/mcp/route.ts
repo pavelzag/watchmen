@@ -12,6 +12,8 @@ import {
   getComplianceForMcp,
   listAttackPathsForMcp,
   listCloudFindingsForMcp,
+  listContainerScansForMcp,
+  triggerContainerScanForMcp,
   triggerGcpScanForMcp,
 } from "@/lib/handoff/cloud-data";
 import {
@@ -113,6 +115,8 @@ function createServerTaskClient(userEmail: string): McpTaskClient {
     listAttackPaths: (options) => listAttackPathsForMcp(userEmail, options),
     getCompliance: (options) => getComplianceForMcp(userEmail, options),
     triggerGcpScan: () => triggerGcpScanForMcp(userEmail),
+    listContainerScans: (options) => listContainerScansForMcp(userEmail, options),
+    triggerContainerScan: (options) => triggerContainerScanForMcp(userEmail, options),
   };
 }
 

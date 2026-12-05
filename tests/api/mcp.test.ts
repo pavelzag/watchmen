@@ -13,6 +13,8 @@ const mockListCloudFindingsForMcp = jest.fn();
 const mockListAttackPathsForMcp = jest.fn();
 const mockGetComplianceForMcp = jest.fn();
 const mockTriggerGcpScanForMcp = jest.fn();
+const mockListContainerScansForMcp = jest.fn();
+const mockTriggerContainerScanForMcp = jest.fn();
 
 jest.mock("@/lib/handoff/store", () => ({
   resolveHandoffActor: mockResolveHandoffActor,
@@ -32,6 +34,8 @@ jest.mock("@/lib/handoff/cloud-data", () => ({
   listAttackPathsForMcp: mockListAttackPathsForMcp,
   getComplianceForMcp: mockGetComplianceForMcp,
   triggerGcpScanForMcp: mockTriggerGcpScanForMcp,
+  listContainerScansForMcp: mockListContainerScansForMcp,
+  triggerContainerScanForMcp: mockTriggerContainerScanForMcp,
 }));
 
 const { GET: getMcp, POST: postMcp } = require("@/app/api/mcp/route");
@@ -103,6 +107,8 @@ describe("Watchmen MCP endpoint (/api/mcp)", () => {
       "watchmen_list_attack_paths",
       "watchmen_get_compliance",
       "watchmen_trigger_scan",
+      "watchmen_list_container_scans",
+      "watchmen_scan_container_images",
     ]);
   });
 
@@ -302,5 +308,52 @@ describe("Watchmen MCP endpoint (/api/mcp)", () => {
     const findingsJson = await findingsCall.json();
     expect(findingsJson.result.content[0].text).toContain("cms-dev-allow-http-https");
     expect(findingsJson.result.structuredContent.total).toBe(1);
+
+    mockListContainerScansForMcp.mockResolvedValueOnce({
+      totalImages: 1,
+      totalBySeverity: { critical: 1, high: 0, medium: 0, low: 0 },
+      trivyAvailable: true,
+      gcpProjects: ["acme-prod"],
+      scannedAt: "2026-12-05T06:00:00.000Z",
+      images: [
+        {
+          imageRef: "europe-west3-docker.pkg.dev/acme-prod/repo/app:v1",
+          imageName: "app:v1",
+          cloud: "gcp",
+          accountId: "acme-prod",
+          scanner: "trivy",
+          scanStatus: "scanned",
+          summary: { critical: 1, high: 0, medium: 0, low: 0 },
+          vulnerabilities: [
+            {
+              cveId: "CVE-2026-99999",
+              severity: "critical",
+              packageName: "openssl",
+              installedVersion: "3.0.0",
+              fixedVersion: "3.0.1",
+              description: "Critical TLS issue",
+            },
+          ],
+        },
+      ],
+    });
+    const containerCall = await postMcp(
+      new NextRequest("http://localhost:3000/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 17,
+          method: "tools/call",
+          params: {
+            name: "watchmen_list_container_scans",
+            arguments: { cloud: "gcp", projectId: "acme-prod", severity: "critical" },
+          },
+        }),
+      })
+    );
+    const containerJson = await containerCall.json();
+    expect(containerJson.result.content[0].text).toContain("app:v1");
+    expect(containerJson.result.structuredContent.totalBySeverity.critical).toBe(1);
   });
 });
