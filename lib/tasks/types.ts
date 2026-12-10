@@ -1,5 +1,4 @@
-import type { RemediationBatchSuggestion, RemediationTarget } from "@/lib/github/remediation-targets";
-import type { RemediationFileFailure, TfFilePatch } from "@/lib/github/terraform-remediation";
+import type { RemediationTarget } from "@/lib/github/remediation-targets";
 
 export interface TaskProgressEvent {
   stage: string;
@@ -16,22 +15,17 @@ export type BackgroundTaskKind =
   | "gcp_scan"
   | "aws_scan"
   | "attack_paths"
-  | "terraform_preview"
-  | "terraform_pr"
   | "verify_fix";
 
-export interface MirrorRepoTarget {
-  repoFullName: string;
-  defaultBranch: string;
-}
+export const SUPPORTED_TASK_KINDS: readonly BackgroundTaskKind[] = [
+  "gcp_scan",
+  "aws_scan",
+  "attack_paths",
+  "verify_fix",
+] as const;
 
-export interface MirrorRepoPrResult {
-  repoFullName: string;
-  defaultBranch: string;
-  status: "created" | "skipped" | "failed";
-  prUrl?: string;
-  prNumber?: number;
-  reason?: string;
+export function isSupportedTaskKind(kind: unknown): kind is BackgroundTaskKind {
+  return typeof kind === "string" && (SUPPORTED_TASK_KINDS as readonly string[]).includes(kind);
 }
 
 export interface TaskResultMap {
@@ -57,39 +51,10 @@ export interface TaskResultMap {
     paths?: object[];
     error?: string;
   };
-  terraform_preview: {
-    ok: boolean;
-    repoFullName: string;
-    defaultBranch: string;
-    patches: TfFilePatch[];
-    failures: RemediationFileFailure[];
-    coveredTargetIds: string[];
-    uncoveredTargets: RemediationTarget[];
-    fullyAddressed: boolean;
-    suggestedBatches: RemediationBatchSuggestion[];
-    summary: string;
-    targets: RemediationTarget[];
-  };
-  terraform_pr: {
-    ok: boolean;
-    repoFullName: string;
-    defaultBranch: string;
-    prUrl?: string;
-    prNumber?: number;
-    mirrorResults?: MirrorRepoPrResult[];
-    patchCount: number;
-    message?: string;
-    failures: RemediationFileFailure[];
-    coveredTargetIds?: string[];
-    uncoveredTargets?: RemediationTarget[];
-    fullyAddressed?: boolean;
-    suggestedBatches?: RemediationBatchSuggestion[];
-    targets: RemediationTarget[];
-  };
   verify_fix: {
     ok: boolean;
     sourceTaskId?: string;
-    sourceTaskKind?: "terraform_preview" | "terraform_pr";
+    sourceTaskKind?: string;
     repoFullName?: string;
     defaultBranch?: string;
     targets: RemediationTarget[];
@@ -121,20 +86,9 @@ export interface TaskParamsMap {
     demoCredentials?: { aws?: { accessKeyId?: string; secretAccessKey?: string; region?: string } };
   };
   attack_paths: Record<string, never>;
-  terraform_preview: {
-    repoFullName: string;
-    defaultBranch: string;
-    targets: RemediationTarget[];
-  };
-  terraform_pr: {
-    repoFullName: string;
-    defaultBranch: string;
-    targets: RemediationTarget[];
-    additionalRepos?: MirrorRepoTarget[];
-  };
   verify_fix: {
     sourceTaskId?: string;
-    sourceTaskKind?: "terraform_preview" | "terraform_pr";
+    sourceTaskKind?: string;
     repoFullName?: string;
     defaultBranch?: string;
     targets: RemediationTarget[];

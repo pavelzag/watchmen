@@ -161,4 +161,15 @@ describe("FindingsPage", () => {
     expect(screen.getByText("Alpha Open Bucket")).toBeInTheDocument();
     expect(screen.queryByText("Zeta AWS Public S3 Bucket")).not.toBeInTheDocument();
   });
+
+  it("omits Create PR and Fix with GitHub PR buttons", async () => {
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("Alpha Open Bucket")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole("button", { name: /create pr/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /fix with github pr/i })).not.toBeInTheDocument();
+  });
 });

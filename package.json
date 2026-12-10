@@ -17,7 +17,7 @@
     "lint": "next lint",
     "type-check": "tsc --noEmit",
     "test": "jest",
-    "test:github": "jest tests/github/client.test.ts tests/github/connectivity.test.ts tests/github/ghcr-scanning.test.ts tests/github/terraform-remediation.test.ts --runInBand --detectOpenHandles",
+    "test:github": "jest tests/github/ghcr-scanning.test.ts --runInBand --detectOpenHandles",
     "test:watch": "jest --watch"
   },
   "dependencies": {

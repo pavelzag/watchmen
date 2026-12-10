@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ensureBackgroundTasksTable, sql } from "@/lib/db";
-import type { AnyBackgroundTask } from "@/lib/tasks/types";
+import { isSupportedTaskKind, type AnyBackgroundTask } from "@/lib/tasks/types";
 
 export async function GET() {
   const session = await auth();
@@ -20,25 +20,26 @@ export async function GET() {
       ORDER BY updated_at DESC
       LIMIT 100
     `;
+    const supportedTasks = result.rows
+      .map((row) => row.task_data as AnyBackgroundTask)
+      .filter((task) => task && isSupportedTaskKind(task.kind));
+
     console.info("[api/tasks] GET result", {
       email,
-      taskCount: result.rows.length,
-      tasks: result.rows.map((row) => {
-        const task = row.task_data as AnyBackgroundTask;
-        return {
-          taskId: task.id,
-          kind: task.kind,
-          status: task.status,
-          updatedAt: task.updatedAt,
-          createdAt: task.createdAt,
-          lastProgressAt: task.lastProgressAt,
-          percent: task.percent,
-        };
-      }),
+      taskCount: supportedTasks.length,
+      tasks: supportedTasks.map((task) => ({
+        taskId: task.id,
+        kind: task.kind,
+        status: task.status,
+        updatedAt: task.updatedAt,
+        createdAt: task.createdAt,
+        lastProgressAt: task.lastProgressAt,
+        percent: task.percent,
+      })),
     });
 
     return NextResponse.json({
-      tasks: result.rows.map((row) => row.task_data as AnyBackgroundTask),
+      tasks: supportedTasks,
     });
   } catch (error) {
     console.error("[api/tasks] GET error:", error);
@@ -55,11 +56,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = (await req.json().catch(() => ({}))) as { tasks?: AnyBackgroundTask[]; task?: AnyBackgroundTask };
-    const tasks = Array.isArray(body.tasks)
+    const tasks = (Array.isArray(body.tasks)
       ? body.tasks
       : body.task
         ? [body.task]
-        : [];
+        : []
+    ).filter((task) => task && isSupportedTaskKind(task.kind));
     await ensureBackgroundTasksTable();
     console.info("[api/tasks] POST", {
       email,

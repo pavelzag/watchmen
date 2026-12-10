@@ -282,7 +282,7 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
   const wantsScan = /\b(scan|rescan|refresh)\b/.test(q) || (
     intent.queryType === "security_findings" && /\b(find|show|list|report|discover|hunt)\b/.test(q)
   );
-  const wantsRemediation = /\b(remediate|remediation|fix|create pr|open pr|pull request|terraform pr)\b/.test(q);
+  const wantsRemediation = /\b(remediate|remediation|fix|send to cli|cli handoff|mcp|shield)\b/.test(q);
   const wantsVerification = /\b(verify|validation|check fix)\b/.test(q);
   const cloud = inferWorkflowCloud(query, intent, hasGcpSnapshot, hasAwsSnapshot);
   const severity = inferSeverityFilter(query);
@@ -294,7 +294,6 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
   const actions: QueryWorkflowAction[] = [];
   const findingsHrefBase = cloud ? `/dashboard/findings?cloud=${cloud}` : "/dashboard/findings";
   const findingsHref = severity ? `${findingsHrefBase}&severity=${severity}` : findingsHrefBase;
-  const remediationHref = `${findingsHref}${findingsHref.includes("?") ? "&" : "?"}remediate=1&autopr=1`;
 
   if (wantsScan) {
     actions.push({
@@ -309,11 +308,6 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
       label: severity ? `Open ${severity} findings` : "Open findings",
       href: findingsHref,
       description: "Inspect the filtered findings list in the Security Findings page.",
-    });
-    actions.push({
-      label: "Create PR",
-      href: remediationHref,
-      description: "Open the remediation modal for the filtered findings and create a PR.",
     });
   }
 
@@ -345,7 +339,7 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
     workflowKind === "scan"
       ? `Watchmen can run a ${cloud === "aws" ? "AWS" : "GCP"} scan, then open the findings list for follow-up remediation.`
       : workflowKind === "remediate"
-        ? `Watchmen can open the filtered findings, generate a Terraform preview, and create a PR with the fixes.`
+        ? `Watchmen can open the filtered findings to investigate, plan remediation, or handle them via your MCP coding agent.`
         : `Watchmen can open the latest findings view for verification and review.`;
 
   const stages: QueryWorkflowStage[] =
@@ -353,14 +347,13 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
       ? [
           { label: `Refresh ${cloud === "aws" ? "AWS" : "GCP"} findings` },
           { label: "Review the latest findings" },
-          { label: "Open remediation" },
+          { label: "Investigate & remediate via MCP" },
         ]
       : workflowKind === "remediate"
         ? [
             { label: "Open filtered findings" },
-            { label: "Generate Terraform preview" },
-            { label: "Confirm destination repo and branch" },
-            { label: "Create PR with fixes" },
+            { label: "Investigate & plan remediation" },
+            { label: "Apply fix via MCP agent & verify" },
           ]
         : [
             { label: "Open the latest findings" },
@@ -373,7 +366,7 @@ function buildWorkflow(query: string, intent: QueryIntent, hasGcpSnapshot: boole
     autoRunTask,
     primaryHref:
       workflowKind === "remediate"
-        ? remediationHref
+        ? findingsHref
         : actions[0]?.href,
     actions,
     stages,

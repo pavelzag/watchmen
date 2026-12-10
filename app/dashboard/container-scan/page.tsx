@@ -16,7 +16,6 @@ import {
   Search,
   Shield,
   X,
-  GitPullRequest,
 } from "lucide-react";
 import {
   filterLatestPerApplication,
@@ -35,12 +34,6 @@ import { linkifyText } from "@/lib/utils/linkify";
 import CopyAiResponseButton from "@/components/CopyAiResponseButton";
 import CopyTextButton from "@/components/CopyTextButton";
 import TerminalSelect from "@/components/TerminalSelect";
-import RemediateModal from "@/app/dashboard/attack-paths/RemediateModal";
-import {
-  remediationTargetFromContainerCve,
-  remediationTargetsFromContainerImage,
-  type RemediationTarget,
-} from "@/lib/github/remediation-targets";
 import { useDemoMode } from "@/components/DemoModeProvider";
 
 const DEMO_AI_DISABLED_MESSAGE =
@@ -175,11 +168,9 @@ function cveMatchesFilters(
 function CveRow({
   cve,
   result,
-  onCreatePr,
 }: {
   cve: ContainerVulnerability;
   result: ImageScanResult;
-  onCreatePr: (targets: RemediationTarget[]) => void;
 }) {
   const s = SEV_STYLES[cve.severity];
   const [rec, setRec] = useState<RecState>({ loading: false, text: null, error: null });
@@ -320,28 +311,6 @@ function CveRow({
               {open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
             </button>
           )}
-
-          {!demoMode && (
-            <button
-              type="button"
-              onClick={() =>
-                onCreatePr([
-                  remediationTargetFromContainerCve({
-                    imageRef: result.imageRef,
-                    imageName: result.imageName,
-                    cloud: result.cloud,
-                    accountId: result.accountId,
-                    cve,
-                  }),
-                ])
-              }
-              className="flex items-center gap-1 text-[10px] font-medium transition-all duration-150 rounded px-2 py-0.5 font-mono border border-violet-500/35 text-violet-300 hover:bg-violet-500/10"
-              title="Open a GitHub Pull Request fixing this CVE"
-            >
-              <GitPullRequest className="w-2.5 h-2.5" />
-              Create PR
-            </button>
-          )}
         </div>
 
         {rec.error && (
@@ -390,7 +359,6 @@ function ImageCard({
   scanningRef,
   demoMode,
   onScanImage,
-  onCreatePr,
 }: {
   result: ImageScanResult;
   selectedSeverities: SelectableSeverity[];
@@ -399,7 +367,6 @@ function ImageCard({
   scanningRef: boolean;
   demoMode: boolean;
   onScanImage: (imageRef: string, force: boolean) => void;
-  onCreatePr: (targets: RemediationTarget[]) => void;
 }) {
   const imageLevelMatch =
     !searchNeedle ||
@@ -552,17 +519,6 @@ function ImageCard({
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          {sortedVulns.length > 0 && !demoMode && (
-            <button
-              type="button"
-              onClick={() => onCreatePr(remediationTargetsFromContainerImage(result, sortedVulns))}
-              className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border border-violet-500/35 text-violet-300 rounded hover:bg-violet-500/10 transition-colors"
-              title="Open a GitHub PR fixing vulnerabilities in this image"
-            >
-              <GitPullRequest className="w-3 h-3" />
-              Create PR
-            </button>
-          )}
           {canTrivyScan && (
             <button
               type="button"
@@ -611,7 +567,6 @@ function ImageCard({
                   key={`${cve.cveId}-${cve.packageName}-${cve.installedVersion}-${cveStart + idx}`}
                   cve={cve}
                   result={result}
-                  onCreatePr={onCreatePr}
                 />
               ))}
               {sortedVulns.length > CVE_PAGE_SIZE && (
@@ -681,9 +636,6 @@ export default function ContainerScanPage() {
   const [sortBy, setSortBy] = useState<SortOption>("critical");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-
-  // PR remediation modal
-  const [remediateTargets, setRemediateTargets] = useState<RemediationTarget[] | null>(null);
 
   async function load() {
     setLoading(true);
@@ -1044,33 +996,6 @@ export default function ContainerScanPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {visibleCvePairs.length > 0 && !demoMode && (
-            <button
-              type="button"
-              onClick={() =>
-                setRemediateTargets(
-                  visibleCvePairs.slice(0, 40).map(({ result, cve }) => {
-                    const envAccounts = result.duplicates?.length
-                      ? [...new Set(result.duplicates.map((d) => d.accountId).filter(Boolean))]
-                      : [result.accountId];
-                    return remediationTargetFromContainerCve({
-                      imageRef: result.imageRef,
-                      imageName: result.imageName,
-                      cloud: result.cloud,
-                      accountId: result.accountId,
-                      projectIds: envAccounts,
-                      cve,
-                    });
-                  })
-                )
-              }
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-widest border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 transition-all"
-              title="Open a GitHub PR fixing visible container CVEs"
-            >
-              <GitPullRequest className="w-3.5 h-3.5" />
-              Create PR
-            </button>
-          )}
           {trivyAvailable && unscannedGcpCount > 0 && (
             <button
               type="button"
@@ -1393,7 +1318,6 @@ export default function ContainerScanPage() {
                   scanningRef={Boolean(scanningRefs[result.imageRef])}
                   demoMode={demoMode}
                   onScanImage={(ref, force) => void runTrivyScan([ref], force)}
-                  onCreatePr={(targets) => setRemediateTargets(targets)}
                 />
               ))}
             </div>
@@ -1473,13 +1397,6 @@ export default function ContainerScanPage() {
             Fetching CVE scan results…
           </p>
         </div>
-      )}
-
-      {remediateTargets && (
-        <RemediateModal
-          targets={remediateTargets}
-          onClose={() => setRemediateTargets(null)}
-        />
       )}
     </div>
   );

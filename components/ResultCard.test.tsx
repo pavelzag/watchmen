@@ -64,15 +64,14 @@ describe('ResultCard', () => {
                     ...mockResult,
                 workflow: {
                         kind: "remediate",
-                        summary: "Watchmen can open the filtered findings and launch the remediation flow from there.",
+                        summary: "Watchmen can open the filtered findings to investigate, plan remediation, or handle them via MCP.",
                         actions: [
                             { label: "Open findings", href: "/dashboard/findings?cloud=gcp&severity=critical" },
-                            { label: "Create PR", href: "/dashboard/findings?cloud=gcp&severity=critical&remediate=1" },
                         ],
                         stages: [
                             { label: "Open filtered findings" },
-                            { label: "Generate Terraform preview" },
-                            { label: "Create PR with fixes" },
+                            { label: "Investigate & plan remediation" },
+                            { label: "Apply fix via MCP agent & verify" },
                         ],
                     },
                 }}
@@ -82,9 +81,8 @@ describe('ResultCard', () => {
 
         expect(screen.getByText(/security workflow/)).toBeInTheDocument();
         expect(screen.getByText(/workflow stages/i)).toBeInTheDocument();
-        expect(screen.getByText(/open the filtered findings and launch the remediation flow/)).toBeInTheDocument();
+        expect(screen.getByText(/open the filtered findings to investigate, plan remediation, or handle them via MCP/)).toBeInTheDocument();
         expect(screen.getByRole('link', { name: /open findings/i })).toHaveAttribute('href', '/dashboard/findings?cloud=gcp&severity=critical');
-        expect(screen.getByRole('link', { name: /create pr/i })).toHaveAttribute('href', '/dashboard/findings?cloud=gcp&severity=critical&remediate=1');
     });
 
     it('toggles intent debug information', () => {

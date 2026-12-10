@@ -1,11 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { GitBranch, Upload, AlertTriangle, Ghost, Trash2, RefreshCw, GitPullRequest } from "lucide-react";
+import { GitBranch, Upload, AlertTriangle, Ghost, Trash2, RefreshCw } from "lucide-react";
 import type { DriftItem } from "@/lib/iac-drift";
-import RemediateModal from "@/app/dashboard/attack-paths/RemediateModal";
-import { useDemoMode } from "@/components/DemoModeProvider";
-import { remediationTargetFromDriftItem, type RemediationTarget } from "@/lib/github/remediation-targets";
 
 const DRIFT_STYLES = {
   phantom: {
@@ -26,12 +23,8 @@ const DRIFT_STYLES = {
 
 function DriftCard({
   item,
-  demoMode,
-  onCreatePr,
 }: {
   item: DriftItem;
-  demoMode: boolean;
-  onCreatePr: (target: RemediationTarget) => void;
 }) {
   const s = DRIFT_STYLES[item.driftType];
   const Icon = item.driftType === "phantom" ? Ghost : Trash2;
@@ -94,19 +87,6 @@ function DriftCard({
           {item.description}
         </p>
       </div>
-      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-        {!demoMode && (
-          <button
-            type="button"
-            onClick={() => onCreatePr(remediationTargetFromDriftItem(item))}
-            className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-wider border border-violet-500/35 text-violet-300 rounded hover:bg-violet-500/10 transition-colors"
-            title="Open a GitHub PR reconciling this drift"
-          >
-            <GitPullRequest className="w-3 h-3" />
-            Create PR
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -150,13 +130,11 @@ const SAMPLE_STATE = JSON.stringify({
 }, null, 2);
 
 export default function IacDriftPage() {
-  const demoMode = useDemoMode();
   const [stateContent, setStateContent] = useState("");
   const [driftItems, setDriftItems] = useState<DriftItem[] | null>(null);
   const [tfResourceCount, setTfResourceCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [remediateTargets, setRemediateTargets] = useState<RemediationTarget[] | null>(null);
 
   async function analyze(content?: string) {
     const toAnalyze = content ?? stateContent;
@@ -210,18 +188,6 @@ export default function IacDriftPage() {
             Compare live cloud resources against your Terraform state to surface shadow infrastructure and orphaned resources.
           </p>
         </div>
-        {driftItems && driftItems.length > 0 && !demoMode && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setRemediateTargets(driftItems.map(remediationTargetFromDriftItem))}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-widest border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 transition-all"
-            >
-              <GitPullRequest className="w-3.5 h-3.5" />
-              Create PR
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Input area */}
@@ -321,8 +287,6 @@ export default function IacDriftPage() {
                         <DriftCard
                           key={item.id}
                           item={item}
-                          demoMode={demoMode}
-                          onCreatePr={(target) => setRemediateTargets([target])}
                         />
                       ))}
                   </div>
@@ -342,8 +306,6 @@ export default function IacDriftPage() {
                         <DriftCard
                           key={item.id}
                           item={item}
-                          demoMode={demoMode}
-                          onCreatePr={(target) => setRemediateTargets([target])}
                         />
                       ))}
                   </div>
@@ -352,13 +314,6 @@ export default function IacDriftPage() {
             </>
           )}
         </div>
-      )}
-
-      {remediateTargets && (
-        <RemediateModal
-          targets={remediateTargets}
-          onClose={() => setRemediateTargets(null)}
-        />
       )}
     </div>
   );

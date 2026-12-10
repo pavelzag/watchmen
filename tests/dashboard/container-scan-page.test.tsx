@@ -25,12 +25,6 @@ function mockFetchByRoute(handlers: {
     if (url.startsWith("/api/tasks")) {
       return { ok: true, json: async () => ({ tasks: [] }) } as Response;
     }
-    if (url.startsWith("/api/github/repos")) {
-      return { ok: true, json: async () => ({ repos: [] }) } as Response;
-    }
-    if (url.startsWith("/api/settings/github-remediation")) {
-      return { ok: true, json: async () => ({ defaults: null }) } as Response;
-    }
     return { ok: true, json: async () => ({}) } as Response;
   }) as unknown as typeof fetch;
 }
@@ -118,7 +112,7 @@ describe("ContainerScanPage", () => {
     expect(screen.queryByText(/GCP Container Analysis is not enabled/i)).not.toBeInTheDocument();
   });
 
-  it("filters by name/CVE/date/severity, paginates results, and opens Create PR modal", async () => {
+  it("filters by name/CVE/date/severity, paginates results, and omits Send to CLI and Create PR buttons", async () => {
     const now = Date.now();
     const images = Array.from({ length: 12 }, (_, idx) => ({
       imageRef: `europe-west3-docker.pkg.dev/acme-prod/cms/svc-${idx + 1}@sha256:${idx + 1}`,
@@ -187,11 +181,7 @@ describe("ContainerScanPage", () => {
     expect(screen.getByText("svc-1:v1.0.0")).toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
-
-    // Open Create PR modal
-    const createPrBtns = screen.getAllByRole("button", { name: /create pr/i });
-    fireEvent.click(createPrBtns[0]);
-    expect(await screen.findByText(/Select container CVEs to remediate/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create pr/i })).not.toBeInTheDocument();
   });
 
   it("triggers on-demand Trivy scanning for unscanned Artifact Registry images", async () => {

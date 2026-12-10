@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useState, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import Link from "next/link";
-import { ArrowLeft, ShieldAlert, ShieldCheck, RefreshCw, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, AlertCircle, GitPullRequest, Search, X, Download, Star, FileSearch, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, ShieldAlert, ShieldCheck, RefreshCw, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, AlertCircle, Search, X, Download, Star, FileSearch, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { computeFindings } from "@/lib/findings";
 import type { GcpSnapshot, SecurityFinding, SecurityFindingSeverity } from "@/lib/gcp/types";
@@ -11,7 +11,6 @@ import type { AwsSecurityFinding, AwsSnapshot } from "@/lib/aws/types";
 import { getActiveBrowserAIKey } from "@/lib/ai/browser-ai-keys";
 import { linkifyText } from "@/lib/utils/linkify";
 import type { ResourceItem } from "@/lib/claude/query-processor";
-import RemediateModal from "@/app/dashboard/attack-paths/RemediateModal";
 import ScanCloudButton from "@/components/ScanCloudButton";
 import { remediationTargetFromFinding } from "@/lib/github/remediation-targets";
 import CopyAiResponseButton from "@/components/CopyAiResponseButton";
@@ -243,14 +242,12 @@ function FindingCard({
   cfg,
   pinned,
   onTogglePin,
-  onOpenRemediation,
   agentRuns,
 }: {
   finding: CloudFinding;
   cfg: typeof SEVERITY_CONFIG[SecurityFindingSeverity];
   pinned: boolean;
   onTogglePin: (id: string) => void;
-  onOpenRemediation: (finding: CloudFinding) => void;
   agentRuns?: FindingAgentRuns;
 }) {
   const demoMode = useDemoMode();
@@ -496,11 +493,6 @@ function FindingCard({
     setInvestigationOpen(true);
     setPlanOpen(true);
 
-    if (remediationSucceeded) {
-      onOpenRemediation(finding);
-      return;
-    }
-
     const jobs: Promise<void>[] = [];
     if (!investigationSucceeded && !investigationRunning) {
       jobs.push(runInvestigation());
@@ -513,25 +505,21 @@ function FindingCard({
     await Promise.allSettled(jobs);
   }
 
-  function createPrNow() {
-    onOpenRemediation(finding);
-  }
-
   const remediationActionLabel = remediationRunning
-    ? "Remediating..."
+    ? "Investigating..."
     : demoMode
       ? "Disabled in demo"
       : remediationSucceeded
-        ? "Create PR"
+        ? "View investigation & plan"
         : remediationFailed
-          ? "Retry remediation"
+          ? "Retry investigation"
           : "Investigate and plan fix";
   const remediationActionClassName = remediationRunning
     ? "text-slate-500 cursor-not-allowed"
     : demoMode
       ? "text-slate-500 cursor-not-allowed bg-slate-500/5"
       : remediationSucceeded
-        ? "text-violet-300 bg-violet-500/10 hover:bg-violet-500/15 hover:text-violet-200"
+        ? "text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 hover:text-emerald-200"
         : remediationFailed
           ? "text-rose-300 hover:text-emerald-300 bg-rose-500/10 hover:bg-emerald-500/10"
           : "text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10";
@@ -639,17 +627,6 @@ function FindingCard({
             )}
             {remediationActionLabel}
           </button>
-          {!remediationSucceeded && !demoMode && (
-            <button
-              type="button"
-              onClick={createPrNow}
-              className="flex items-center gap-1.5 text-xs font-medium transition-all duration-150 rounded-lg px-2.5 py-1 border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 hover:text-violet-200"
-              title="Skip investigation and plan and go straight to the PR flow"
-            >
-              <GitPullRequest className="w-3 h-3" />
-              Create PR now
-            </button>
-          )}
         </div>
 
         {investigation.error && (
@@ -745,16 +722,6 @@ function FindingCard({
                   dangerouslySetInnerHTML={{ __html: renderMd(plan.text, finding) }}
                 />
                 <div className="mt-3 flex items-center gap-2 flex-wrap">
-                  {remediationSucceeded && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRemediation(finding)}
-                      className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg border border-violet-500/40 text-violet-300 hover:bg-violet-500/10 transition-colors"
-                    >
-                      <GitPullRequest className="w-3 h-3" />
-                      Create PR
-                    </button>
-                  )}
                   {remediationSucceeded && (
                     <button
                       type="button"
@@ -871,9 +838,6 @@ export default function FindingsPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [cloudFilter, setCloudFilter] = useState<CloudFilter>("all");
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
-  const [showRemediate, setShowRemediate] = useState(false);
-  const [remediationFindings, setRemediationFindings] = useState<CloudFinding[]>([]);
-  const [remediationAutoCreatePr, setRemediationAutoCreatePr] = useState(false);
   const [agentRunsByFinding, setAgentRunsByFinding] = useState<Record<string, FindingAgentRuns>>({});
   const [search, setSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState("all");
@@ -886,7 +850,6 @@ export default function FindingsPage() {
   const [pageSize, setPageSize] = useState(10);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [pinned, setPinned] = useState<Set<string>>(new Set());
-  const autoOpenRemediationRef = useRef(false);
 
   useEffect(() => {
     setPinned(loadPinned());
@@ -913,12 +876,6 @@ export default function FindingsPage() {
       savePinned(next);
       return next;
     });
-  }
-
-  function openRemediation(findingsToRemediate: CloudFinding[], autoCreatePr = false) {
-    setRemediationFindings(findingsToRemediate);
-    setRemediationAutoCreatePr(autoCreatePr);
-    setShowRemediate(true);
   }
 
   async function load() {
@@ -1129,15 +1086,6 @@ export default function FindingsPage() {
     window.history.replaceState(null, "", url.toString());
   }
 
-  useEffect(() => {
-    if (loading || autoOpenRemediationRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("remediate") !== "1") return;
-    if (remediableFindings.length === 0) return;
-    autoOpenRemediationRef.current = true;
-    openRemediation(remediableFindings, params.get("autopr") === "1");
-  }, [loading, remediableFindings]);
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -1155,15 +1103,6 @@ export default function FindingsPage() {
             </span>
           )}
         </div>
-        {!loading && remediableFindings.length > 0 && (
-          <button
-            onClick={() => openRemediation(remediableFindings)}
-            className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-violet-500/40 text-violet-400 hover:bg-violet-500/10 transition-colors"
-          >
-            <GitPullRequest className="w-3.5 h-3.5" />
-            Fix with GitHub PR
-          </button>
-        )}
         <ExportButton findings={displayed} />
         <ScanCloudButton onScanComplete={load} variant="modern" />
         <button
@@ -1422,18 +1361,6 @@ export default function FindingsPage() {
         </div>
       )}
 
-      {showRemediate && (
-        <RemediateModal
-          targets={(remediationFindings.length > 0 ? remediationFindings : remediableFindings).map(remediationTargetFromFinding)}
-          autoCreatePr={remediationAutoCreatePr}
-          onClose={() => {
-            setShowRemediate(false);
-            setRemediationFindings([]);
-            setRemediationAutoCreatePr(false);
-          }}
-        />
-      )}
-
       {!loading && sortBy === "severity" && bySeverity.map(({ severity, items }) => {
         const cfg = SEVERITY_CONFIG[severity];
         return (
@@ -1453,7 +1380,6 @@ export default function FindingsPage() {
                   cfg={cfg}
                   pinned={pinned.has(finding.id)}
                   onTogglePin={togglePin}
-                  onOpenRemediation={(targetFinding) => openRemediation([targetFinding])}
                   agentRuns={agentRunsByFinding[finding.id]}
                 />
               ))}
@@ -1471,7 +1397,6 @@ export default function FindingsPage() {
               cfg={SEVERITY_CONFIG[finding.severity]}
               pinned={pinned.has(finding.id)}
               onTogglePin={togglePin}
-              onOpenRemediation={(targetFinding) => openRemediation([targetFinding])}
               agentRuns={agentRunsByFinding[finding.id]}
             />
           ))}

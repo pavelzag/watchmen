@@ -10,7 +10,7 @@ function renderPage() {
   );
 }
 
-describe("CompliancePage PR remediation", () => {
+describe("CompliancePage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
@@ -54,17 +54,11 @@ describe("CompliancePage PR remediation", () => {
       if (url.startsWith("/api/tasks")) {
         return { ok: true, json: async () => ({ tasks: [] }) } as Response;
       }
-      if (url.startsWith("/api/github/repos")) {
-        return { ok: true, json: async () => ({ repos: [] }) } as Response;
-      }
-      if (url.startsWith("/api/settings/github-remediation")) {
-        return { ok: true, json: async () => ({ defaults: null }) } as Response;
-      }
       return { ok: true, json: async () => ({}) } as Response;
     }) as unknown as typeof fetch;
   });
 
-  it("opens RemediateModal from Create PR and does not render Send to CLI", async () => {
+  it("renders controls without Send to CLI or Create PR buttons", async () => {
     renderPage();
 
     await waitFor(() => {
@@ -72,12 +66,7 @@ describe("CompliancePage PR remediation", () => {
     });
 
     expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
-
-    const createPrButtons = screen.getAllByRole("button", { name: /create pr/i });
-    expect(createPrButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(createPrButtons[0]);
-    expect(await screen.findByText(/Select findings or attack paths to remediate/i)).toBeInTheDocument();
-    expect(screen.getByText("CC6.1.a: No Public Storage Buckets")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create pr/i })).not.toBeInTheDocument();
   });
 
   it("supports switching to the NIST PQC Readiness standard tab", async () => {

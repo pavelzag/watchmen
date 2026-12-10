@@ -1,11 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import CopyTextButton from "@/components/CopyTextButton";
 import { useTaskCenter } from "@/components/TaskCenterProvider";
-import type { RemediationFileFailure, TfFilePatch } from "@/lib/github/terraform-remediation";
 import type { RemediationTarget } from "@/lib/github/remediation-targets";
 
 function statusColor(status: string): string {
@@ -15,7 +13,7 @@ function statusColor(status: string): string {
 }
 
 export default function TasksPanel() {
-  const { tasks, clearFinishedTasks, clearAllTasks, dismissTask, retryTask, startTerraformPreviewBatch, startTerraformPr, startVerifyFix } = useTaskCenter();
+  const { tasks, clearFinishedTasks, clearAllTasks, dismissTask, retryTask } = useTaskCenter();
   const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(new Set());
 
   function toggleExpanded(taskId: string) {
@@ -25,87 +23,6 @@ export default function TasksPanel() {
       else next.add(taskId);
       return next;
     });
-  }
-
-  function renderTargetDetails(targets: RemediationTarget[], uncoveredTargetIds: Set<string> = new Set()) {
-    return (
-      <div className="space-y-3">
-        {targets.map((target) => (
-          <div
-            key={target.id}
-            className="space-y-2 p-3"
-            style={{
-              border: uncoveredTargetIds.has(target.id) ? "1px solid #f59e0b44" : "1px solid var(--border-dim)",
-              background: uncoveredTargetIds.has(target.id) ? "#1a1206" : "#050505",
-            }}
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <span style={{ fontFamily: "monospace", fontSize: 9, letterSpacing: 2, color: "var(--green)" }}>
-                {target.severity.toUpperCase()}
-              </span>
-              <span style={{ fontFamily: "monospace", fontSize: 9, color: "var(--text-muted)" }}>
-                [{target.kind === "attack_path" ? "PATH" : "FINDING"}]
-              </span>
-              {uncoveredTargetIds.has(target.id) && (
-                <span style={{ fontFamily: "monospace", fontSize: 9, color: "#fbbf24" }}>
-                  [UNCOVERED]
-                </span>
-              )}
-            </div>
-            <p style={{ fontFamily: "monospace", fontSize: 11, color: "#e5e7eb" }}>{target.title}</p>
-            <p style={{ fontFamily: "monospace", fontSize: 10, color: "var(--text-muted)", lineHeight: 1.6 }}>
-              {target.description}
-            </p>
-            <div className="space-y-1">
-              <p style={{ fontFamily: "monospace", fontSize: 9, color: "#6b7280", letterSpacing: 2 }}>
-                // SUGGESTED MITIGATIONS
-              </p>
-              {target.mitigations.length > 0 ? (
-                target.mitigations.map((mitigation, index) => (
-                  <p key={`${target.id}-${index}`} style={{ fontFamily: "monospace", fontSize: 10, color: "#9ca3af" }}>
-                    - {mitigation}
-                  </p>
-                ))
-              ) : (
-                <p style={{ fontFamily: "monospace", fontSize: 10, color: "#6b7280" }}>
-                  - AI-generated least-privilege remediation
-                </p>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  function renderFailures(failures: RemediationFileFailure[]) {
-    if (failures.length === 0) return null;
-    return (
-      <div className="space-y-2">
-        <p style={{ fontFamily: "monospace", fontSize: 9, color: "#6b7280", letterSpacing: 2 }}>
-          // FILES THAT FAILED
-        </p>
-        {failures.map((failure, index) => (
-          <div
-            key={`${failure.filePath}-${index}`}
-            className="space-y-1 p-3"
-            style={{ border: "1px solid #ef444444", background: "#1a0606" }}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span style={{ fontFamily: "monospace", fontSize: 10, color: "#f87171" }}>
-                {failure.filePath}
-              </span>
-              <span style={{ fontFamily: "monospace", fontSize: 9, color: failure.retryable ? "#fbbf24" : "#f87171" }}>
-                {failure.reason.toUpperCase()}
-              </span>
-            </div>
-            <p style={{ fontFamily: "monospace", fontSize: 10, color: "#9ca3af", lineHeight: 1.5 }}>
-              {failure.message}
-            </p>
-          </div>
-        ))}
-      </div>
-    );
   }
 
   function renderVerificationTargets(label: string, targets: RemediationTarget[]) {
@@ -165,9 +82,8 @@ export default function TasksPanel() {
             {(() => {
               const showMoreInfo =
                 task.status === "completed" &&
-                ((task.kind === "terraform_preview" && (task.result?.targets?.length ?? 0) > 0) ||
-                  (task.kind === "terraform_pr" && (task.result?.targets?.length ?? 0) > 0) ||
-                  (task.kind === "verify_fix" && ((task.result?.resolvedTargets?.length ?? 0) > 0 || (task.result?.remainingTargets?.length ?? 0) > 0)));
+                task.kind === "verify_fix" &&
+                ((task.result?.resolvedTargets?.length ?? 0) > 0 || (task.result?.remainingTargets?.length ?? 0) > 0);
               const isExpanded = expandedTaskIds.has(task.id);
 
               return (
@@ -252,127 +168,6 @@ export default function TasksPanel() {
               </div>
             )}
 
-            {task.status === "completed" && task.kind === "terraform_preview" && task.result && (() => {
-              const result = task.result;
-              const failures = result.failures ?? [];
-              return (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2" style={{ color: "#22c55e" }}>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span style={{ fontFamily: "monospace", fontSize: 11 }}>
-                    {result.summary}
-                  </span>
-                </div>
-                <CopyTextButton
-                  text={result.summary}
-                  label="Copy summary"
-                  className="text-[10px] font-mono"
-                  style={{ color: "var(--green)" }}
-                />
-                {!result.fullyAddressed && (result.uncoveredTargets?.length ?? 0) > 0 && (
-                  <p style={{ fontFamily: "monospace", fontSize: 10, color: "#fbbf24" }}>
-                    {result.uncoveredTargets.length} selected item{result.uncoveredTargets.length === 1 ? "" : "s"} remain uncovered. PR creation is disabled for this preview.
-                  </p>
-                )}
-                {failures.length > 0 && (
-                  <p style={{ fontFamily: "monospace", fontSize: 10, color: "#fbbf24" }}>
-                    {failures.length} candidate file{failures.length === 1 ? "" : "s"} failed during remediation.
-                  </p>
-                )}
-                <div className="space-y-1">
-                  {result.patches.slice(0, 5).map((patch: TfFilePatch) => (
-                    <p key={patch.path} style={{ fontFamily: "monospace", fontSize: 10, color: "var(--text-muted)" }}>
-                      // {patch.path}
-                    </p>
-                  ))}
-                </div>
-                <button
-                  onClick={() => {
-                    if (result.fullyAddressed) {
-                      startTerraformPr({
-                        repoFullName: result.repoFullName,
-                        defaultBranch: result.defaultBranch,
-                        targets: result.targets,
-                      });
-                      return;
-                    }
-
-                    startTerraformPreviewBatch(
-                      (result.suggestedBatches ?? []).map((batch) => ({
-                        repoFullName: result.repoFullName,
-                        defaultBranch: result.defaultBranch,
-                        targets: batch.targets,
-                      }))
-                    );
-                  }}
-                  className="px-3 py-1.5 text-xs uppercase tracking-widest"
-                  style={
-                    result.fullyAddressed
-                      ? { border: "1px solid var(--green)", color: "var(--green)", background: "rgba(0,170,43,0.06)" }
-                      : { border: "1px solid #f59e0b44", color: "#fbbf24", background: "#1a1206" }
-                  }
-                >
-                  {result.fullyAddressed ? "Create PR" : "Create Batch Tasks"}
-                </button>
-                {!result.fullyAddressed && (result.suggestedBatches?.length ?? 0) > 0 && (
-                  <div className="space-y-1">
-                    {result.suggestedBatches.map((batch) => (
-                      <p key={batch.id} style={{ fontFamily: "monospace", fontSize: 10, color: "#9ca3af" }}>
-                        - {batch.title} ({batch.targets.length})
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
-              );
-            })()}
-
-            {task.status === "completed" && task.kind === "terraform_pr" && task.result && (
-              <div className="space-y-2">
-                {(() => {
-                  const failures = task.result.failures ?? [];
-                  return (
-                    <>
-                <div className="flex items-center gap-2" style={{ color: "#22c55e" }}>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span style={{ fontFamily: "monospace", fontSize: 11 }}>
-                    {task.result.patchCount === 0
-                      ? (task.result.message ?? "No changes were needed.")
-                      : failures.length > 0
-                        ? `Pull request #${task.result.prNumber} created with ${task.result.patchCount} successful fix${task.result.patchCount === 1 ? "" : "es"} and ${failures.length} failed file${failures.length === 1 ? "" : "s"}`
-                        : `Pull request #${task.result.prNumber} created`}
-                  </span>
-                </div>
-                {task.result.message && (
-                  <div className="flex items-start justify-between gap-3">
-                    <p style={{ fontFamily: "monospace", fontSize: 10, color: "var(--text-muted)" }}>
-                      {task.result.message}
-                    </p>
-                    <CopyTextButton
-                      text={task.result.message}
-                      label="Copy message"
-                      className="text-[10px] font-mono"
-                      style={{ color: "var(--green)" }}
-                    />
-                  </div>
-                )}
-                {task.result.prUrl && (
-                  <Link
-                    href={task.result.prUrl}
-                    target="_blank"
-                    className="inline-flex items-center gap-1 text-xs"
-                    style={{ color: "#60a5fa", textDecoration: "underline" }}
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    Open Pull Request
-                  </Link>
-                )}
-                    </>
-                  );
-                })()}
-              </div>
-            )}
-
             {task.status === "completed" && task.kind === "verify_fix" && task.result && (
               <div className="space-y-2">
                 {(() => {
@@ -430,51 +225,13 @@ export default function TasksPanel() {
                 {isExpanded && (
                   <div className="space-y-2">
                     <p style={{ fontFamily: "monospace", fontSize: 9, color: "#6b7280", letterSpacing: 2 }}>
-                      // ISSUES INCLUDED IN THIS REMEDIATION
+                      // VERIFICATION TARGETS
                     </p>
-                    {task.kind === "terraform_preview"
-                      ? task.result && (
-                        <div className="space-y-3">
-                          {renderTargetDetails(
-                            task.result.targets,
-                            new Set((task.result.uncoveredTargets ?? []).map((target) => target.id))
-                          )}
-                          {renderFailures(task.result.failures ?? [])}
-                        </div>
-                      )
-                      : task.kind === "terraform_pr"
-                        ? task.result && (
-                          <div className="space-y-3">
-                            {renderTargetDetails(
-                              task.result.targets,
-                              new Set((task.result.uncoveredTargets ?? []).map((target) => target.id))
-                            )}
-                            {renderFailures(task.result.failures ?? [])}
-                          </div>
-                        )
-                        : task.kind === "verify_fix" && task.result
-                          ? (
-                            <div className="space-y-3">
-                              {renderVerificationTargets("Resolved targets", task.result.resolvedTargets ?? [])}
-                              {renderVerificationTargets("Remaining targets", task.result.remainingTargets ?? [])}
-                            </div>
-                          )
-                        : null}
-                    {task.status === "completed" && (task.kind === "terraform_preview" || task.kind === "terraform_pr") && (task.result?.targets?.length ?? 0) > 0 && (
-                      <button
-                        onClick={() => startVerifyFix({
-                          sourceTaskId: task.id,
-                          sourceTaskKind: task.kind,
-                          repoFullName: task.result!.repoFullName,
-                          defaultBranch: task.result!.defaultBranch,
-                          targets: task.result!.targets,
-                        })}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono uppercase tracking-widest"
-                        style={{ border: "1px solid #6366f144", color: "#a78bfa", background: "#140f28" }}
-                      >
-                        <CheckCircle2 className="w-3 h-3" />
-                        Verify Fix
-                      </button>
+                    {task.kind === "verify_fix" && task.result && (
+                      <div className="space-y-3">
+                        {renderVerificationTargets("Resolved targets", task.result.resolvedTargets ?? [])}
+                        {renderVerificationTargets("Remaining targets", task.result.remainingTargets ?? [])}
+                      </div>
                     )}
                   </div>
                 )}

@@ -1,17 +1,10 @@
 import { ensureBackgroundTasksTable, sql } from "@/lib/db";
-import type { AnyBackgroundTask, BackgroundTask, BackgroundTaskKind, TaskParamsMap } from "@/lib/tasks/types";
+import { isSupportedTaskKind, type AnyBackgroundTask, type BackgroundTask, type BackgroundTaskKind, type TaskParamsMap } from "@/lib/tasks/types";
 
-function toIso(value: unknown): string {
-  const date = value instanceof Date ? value : new Date(String(value));
-  return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
-}
-
-function taskTitle(kind: BackgroundTaskKind, params: TaskParamsMap[BackgroundTaskKind]): string {
+function taskTitle(kind: BackgroundTaskKind): string {
   if (kind === "gcp_scan") return "GCP Cloud Scan";
   if (kind === "aws_scan") return "AWS Cloud Scan";
   if (kind === "attack_paths") return "Attack Path Analysis";
-  if (kind === "terraform_preview") return `Terraform Preview · ${(params as TaskParamsMap["terraform_preview"]).repoFullName}`;
-  if (kind === "terraform_pr") return `Terraform PR · ${(params as TaskParamsMap["terraform_pr"]).repoFullName}`;
   return "Verify Fix";
 }
 
@@ -33,7 +26,7 @@ export function createBackgroundTask<K extends BackgroundTaskKind>(
   return {
     id: overrides.id ?? crypto.randomUUID(),
     kind,
-    title: overrides.title ?? taskTitle(kind, params),
+    title: overrides.title ?? taskTitle(kind),
     status: overrides.status ?? "queued",
     createdAt,
     updatedAt,
@@ -51,34 +44,6 @@ export function normalizeBackgroundTask(task: AnyBackgroundTask): AnyBackgroundT
     ...task,
     lastProgressAt: task.lastProgressAt ?? task.updatedAt,
   } as AnyBackgroundTask;
-
-  if (normalized.kind === "terraform_preview" && normalized.result) {
-    return {
-      ...normalized,
-      result: {
-        ...normalized.result,
-        failures: normalized.result.failures ?? [],
-        coveredTargetIds: normalized.result.coveredTargetIds ?? [],
-        uncoveredTargets: normalized.result.uncoveredTargets ?? [],
-        fullyAddressed: normalized.result.fullyAddressed ?? true,
-        suggestedBatches: normalized.result.suggestedBatches ?? [],
-      },
-    } as AnyBackgroundTask;
-  }
-
-  if (normalized.kind === "terraform_pr" && normalized.result) {
-    return {
-      ...normalized,
-      result: {
-        ...normalized.result,
-        failures: normalized.result.failures ?? [],
-        coveredTargetIds: normalized.result.coveredTargetIds ?? [],
-        uncoveredTargets: normalized.result.uncoveredTargets ?? [],
-        fullyAddressed: normalized.result.fullyAddressed ?? true,
-        suggestedBatches: normalized.result.suggestedBatches ?? [],
-      },
-    } as AnyBackgroundTask;
-  }
 
   if (normalized.kind === "verify_fix" && normalized.result) {
     return {
@@ -134,5 +99,7 @@ export async function getBackgroundTask(userEmail: string, taskId: string): Prom
     LIMIT 1
   `;
   if (result.rows.length === 0) return null;
-  return normalizeBackgroundTask(result.rows[0].task_data as AnyBackgroundTask);
+  const raw = result.rows[0].task_data as AnyBackgroundTask;
+  if (!raw || !isSupportedTaskKind(raw.kind)) return null;
+  return normalizeBackgroundTask(raw);
 }

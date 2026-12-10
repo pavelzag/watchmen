@@ -1,18 +1,16 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import type { RemediationTarget } from "@/lib/github/remediation-targets";
-import type { TfFilePatch } from "@/lib/github/terraform-remediation";
-import type {
-  AnyBackgroundTask,
-  BackgroundTask,
-  BackgroundTaskKind,
-  StreamErrorEnvelope,
-  StreamProgressEnvelope,
-  TaskParamsMap,
-  TaskProgressEvent,
-  TaskResultMap,
+import {
+  isSupportedTaskKind,
+  type AnyBackgroundTask,
+  type BackgroundTask,
+  type BackgroundTaskKind,
+  type StreamErrorEnvelope,
+  type StreamProgressEnvelope,
+  type TaskParamsMap,
+  type TaskProgressEvent,
+  type TaskResultMap,
 } from "@/lib/tasks/types";
 
 const TASK_STORAGE_KEY = "watchmen.task-center.v1";
@@ -31,9 +29,6 @@ interface TaskCenterContextValue {
   startGcpScan: (params?: TaskParamsMap["gcp_scan"]) => string;
   startAwsScan: (params?: TaskParamsMap["aws_scan"]) => string;
   startAttackPathAnalysis: () => string;
-  startTerraformPreview: (params: TaskParamsMap["terraform_preview"]) => string;
-  startTerraformPreviewBatch: (paramsList: TaskParamsMap["terraform_preview"][]) => string[];
-  startTerraformPr: (params: TaskParamsMap["terraform_pr"]) => string;
   startVerifyFix: (params: TaskParamsMap["verify_fix"]) => string;
   retryTask: (taskId: string) => string | null;
   dismissTask: (taskId: string) => void;
@@ -46,23 +41,18 @@ const TaskCenterContext = createContext<TaskCenterContextValue | null>(null);
 const MAX_PROGRESS_ENTRIES = 12;
 const MAX_FINISHED_TASKS = 50;
 const MAX_TOTAL_TASKS = 75;
-const PREVIEW_BATCH_CONCURRENCY = 2;
 const STALE_CHECK_INTERVAL_MS = 30 * 1000;
 const TASK_STALE_TIMEOUT_MS: Record<BackgroundTaskKind, number> = {
   gcp_scan: 3 * 60 * 1000,
   aws_scan: 3 * 60 * 1000,
   attack_paths: 15 * 60 * 1000,
-  terraform_preview: 7 * 60 * 1000,
-  terraform_pr: 7 * 60 * 1000,
   verify_fix: 10 * 60 * 1000,
 };
 
-function taskTitle(kind: BackgroundTaskKind, params: TaskParamsMap[BackgroundTaskKind]): string {
+function taskTitle(kind: BackgroundTaskKind): string {
   if (kind === "gcp_scan") return "GCP Cloud Scan";
   if (kind === "aws_scan") return "AWS Cloud Scan";
   if (kind === "attack_paths") return "Attack Path Analysis";
-  if (kind === "terraform_preview") return `Terraform Preview · ${(params as TaskParamsMap["terraform_preview"]).repoFullName}`;
-  if (kind === "terraform_pr") return `Terraform PR · ${(params as TaskParamsMap["terraform_pr"]).repoFullName}`;
   return "Verify Fix";
 }
 
@@ -71,7 +61,7 @@ function newTask<K extends BackgroundTaskKind>(kind: K, params: TaskParamsMap[K]
   return {
     id: crypto.randomUUID(),
     kind,
-    title: taskTitle(kind, params),
+    title: taskTitle(kind),
     status: "queued",
     createdAt: now,
     updatedAt: now,
@@ -116,34 +106,6 @@ function normalizeTask(task: AnyBackgroundTask): AnyBackgroundTask {
     ...task,
     lastProgressAt: task.lastProgressAt ?? task.updatedAt,
   } as AnyBackgroundTask;
-
-  if (normalizedTask.kind === "terraform_preview" && normalizedTask.result) {
-    return markStaleTask({
-      ...normalizedTask,
-      result: {
-        ...normalizedTask.result,
-        failures: normalizedTask.result.failures ?? [],
-        coveredTargetIds: normalizedTask.result.coveredTargetIds ?? [],
-        uncoveredTargets: normalizedTask.result.uncoveredTargets ?? [],
-        fullyAddressed: normalizedTask.result.fullyAddressed ?? true,
-        suggestedBatches: normalizedTask.result.suggestedBatches ?? [],
-      },
-    } as AnyBackgroundTask);
-  }
-
-  if (normalizedTask.kind === "terraform_pr" && normalizedTask.result) {
-    return markStaleTask({
-      ...normalizedTask,
-      result: {
-        ...normalizedTask.result,
-        failures: normalizedTask.result.failures ?? [],
-        coveredTargetIds: normalizedTask.result.coveredTargetIds ?? [],
-        uncoveredTargets: normalizedTask.result.uncoveredTargets ?? [],
-        fullyAddressed: normalizedTask.result.fullyAddressed ?? true,
-        suggestedBatches: normalizedTask.result.suggestedBatches ?? [],
-      },
-    } as AnyBackgroundTask);
-  }
 
   if (normalizedTask.kind === "verify_fix" && normalizedTask.result) {
     return markStaleTask({
@@ -203,11 +165,11 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
   const previousTasksRef = useRef<AnyBackgroundTask[]>([]);
   const persistTimerRef = useRef<number | null>(null);
   const pendingPersistTasksRef = useRef<Map<string, AnyBackgroundTask>>(new Map());
-  const notifiedTaskIdsRef = useRef<Set<string>>(new Set());
 
   const mergeTasks = useCallback((localTasks: AnyBackgroundTask[], remoteTasks: AnyBackgroundTask[]) => {
     const merged = new Map<string, AnyBackgroundTask>();
     for (const rawTask of [...localTasks, ...remoteTasks]) {
+      if (!rawTask || !isSupportedTaskKind(rawTask.kind)) continue;
       const task = normalizeTask(rawTask);
       const existing = merged.get(task.id);
       if (!existing || new Date(task.updatedAt).getTime() >= new Date(existing.updatedAt).getTime()) {
@@ -314,40 +276,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     return task.id;
   }, [tasks, updateTask]);
 
-  const runTerraformPreviewTask = useCallback(async (
-    taskId: string,
-    params: TaskParamsMap["terraform_preview"],
-    pushProgress: (event: TaskProgressEvent) => void,
-    succeed: (result: TaskResultMap["terraform_preview"]) => void,
-    fail: (error: string) => void
-  ) => {
-    try {
-      const response = await fetch("/api/github/terraform-pr/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...params, taskId, stream: true }),
-      });
-
-      if (!response.ok && !response.body) {
-        const data = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(data.error ?? "Analysis failed");
-      }
-
-      await consumeNdjson<"terraform_preview">(response, (event) => {
-        if (event.type === "heartbeat") {
-          if (event.progress) pushProgress(event.progress);
-        } else if (event.type === "progress") pushProgress(event.progress);
-        else if (event.type === "error") fail(event.error);
-        else {
-          const { type: _type, ...result } = event;
-          succeed({ ...result, targets: params.targets, repoFullName: params.repoFullName, defaultBranch: params.defaultBranch });
-        }
-      });
-    } catch (error) {
-      fail(error instanceof Error ? error.message : "Analysis failed");
-    }
-  }, []);
-
   const startGcpScan = useCallback((params: TaskParamsMap["gcp_scan"] = {}) => {
     return enqueueTask("gcp_scan", params, async (_taskId, pushProgress, succeed, fail) => {
       try {
@@ -433,104 +361,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     }, { dedupe: true });
   }, [enqueueTask]);
 
-  const startTerraformPreview = useCallback((params: TaskParamsMap["terraform_preview"]) => {
-    return enqueueTask("terraform_preview", params, async (_taskId, pushProgress, succeed, fail) => {
-      await runTerraformPreviewTask(_taskId, params, pushProgress, succeed, fail);
-    });
-  }, [enqueueTask, runTerraformPreviewTask]);
-
-  const startTerraformPreviewBatch = useCallback((paramsList: TaskParamsMap["terraform_preview"][]) => {
-    if (paramsList.length === 0) return [];
-
-    const createdTasks = paramsList.map((params) => newTask("terraform_preview", params));
-    setTasks((current) => pruneTasks([...createdTasks as AnyBackgroundTask[], ...current]));
-    let nextIndex = 0;
-    let activeCount = 0;
-
-    const startNext = () => {
-      if (nextIndex >= createdTasks.length || activeCount >= PREVIEW_BATCH_CONCURRENCY) return;
-      const task = createdTasks[nextIndex++];
-      activeCount += 1;
-
-      const pushProgress = (event: TaskProgressEvent) => {
-        const now = new Date().toISOString();
-        updateTask(task.id, (currentTask) => ({
-          ...currentTask,
-          status: "running",
-          updatedAt: now,
-          lastProgressAt: now,
-          percent: event.percent ?? currentTask.percent,
-          progress: [...currentTask.progress.slice(-(MAX_PROGRESS_ENTRIES - 1)), event],
-        } as AnyBackgroundTask));
-      };
-
-      const succeed = (result: TaskResultMap["terraform_preview"]) => {
-        updateTask(task.id, (currentTask) => ({
-          ...currentTask,
-          status: "completed",
-          updatedAt: new Date().toISOString(),
-          lastProgressAt: currentTask.lastProgressAt ?? currentTask.updatedAt,
-          percent: 100,
-          result,
-        } as AnyBackgroundTask));
-      };
-
-      const fail = (error: string) => {
-        updateTask(task.id, (currentTask) => ({
-          ...currentTask,
-          status: "failed",
-          updatedAt: new Date().toISOString(),
-          lastProgressAt: currentTask.lastProgressAt ?? currentTask.updatedAt,
-          error,
-        } as AnyBackgroundTask));
-      };
-
-      setTimeout(() => {
-        void runTerraformPreviewTask(task.id, task.params, pushProgress, succeed, fail)
-          .finally(() => {
-            activeCount -= 1;
-            startNext();
-          });
-      }, 0);
-    };
-
-    for (let index = 0; index < Math.min(PREVIEW_BATCH_CONCURRENCY, createdTasks.length); index += 1) {
-      startNext();
-    }
-
-    return createdTasks.map((task) => task.id);
-  }, [runTerraformPreviewTask, updateTask]);
-
-  const startTerraformPr = useCallback((params: TaskParamsMap["terraform_pr"]) => {
-    return enqueueTask("terraform_pr", params, async (_taskId, pushProgress, succeed, fail) => {
-      try {
-        const response = await fetch("/api/github/terraform-pr", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...params, taskId: _taskId, stream: true }),
-        });
-
-        if (!response.ok && !response.body) {
-          const data = await response.json().catch(() => ({})) as { error?: string };
-          throw new Error(data.error ?? "Failed to create PR");
-        }
-
-        await consumeNdjson<"terraform_pr">(response, (event) => {
-          if (event.type === "heartbeat") {
-            if (event.progress) pushProgress(event.progress);
-          } else if (event.type === "progress") pushProgress(event.progress);
-          else if (event.type === "error") fail(event.error);
-          else {
-            const { type: _type, ...result } = event;
-            succeed({ ...result, repoFullName: params.repoFullName, defaultBranch: params.defaultBranch, targets: params.targets });
-          }
-        });
-      } catch (error) {
-        fail(error instanceof Error ? error.message : "Failed to create PR");
-      }
-    });
-  }, [enqueueTask]);
-
   const startVerifyFix = useCallback((params: TaskParamsMap["verify_fix"]) => {
     return enqueueTask("verify_fix", params, async (_taskId, pushProgress, succeed, fail) => {
       try {
@@ -593,8 +423,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     if (task.kind === "gcp_scan") return startGcpScan(task.params);
     if (task.kind === "aws_scan") return startAwsScan(task.params);
     if (task.kind === "attack_paths") return startAttackPathAnalysis();
-    if (task.kind === "terraform_preview") return startTerraformPreview(task.params);
-    if (task.kind === "terraform_pr") return startTerraformPr(task.params);
     if (task.kind === "verify_fix") return startVerifyFix(task.params);
 
     return null;
@@ -603,8 +431,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     startGcpScan,
     startAwsScan,
     startAttackPathAnalysis,
-    startTerraformPreview,
-    startTerraformPr,
     startVerifyFix,
   ]);
 
@@ -652,7 +478,9 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
       const stored = window.localStorage.getItem(TASK_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored) as AnyBackgroundTask[];
-        if (!cancelled && Array.isArray(parsed)) setTasks(pruneTasks(parsed.map(normalizeTask)));
+        if (!cancelled && Array.isArray(parsed)) {
+          setTasks(pruneTasks(parsed.filter((task) => task && isSupportedTaskKind(task.kind)).map(normalizeTask)));
+        }
       }
     } catch {
       // Ignore corrupted local task cache.
@@ -733,22 +561,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     });
 
     for (const task of changedTasks) {
-      const alreadyNotified = notifiedTaskIdsRef.current.has(task.id);
-      if (task.kind === "terraform_pr" && task.status === "completed" && task.result?.prUrl && !alreadyNotified) {
-        notifiedTaskIdsRef.current.add(task.id);
-        toast.success(`Pull request #${task.result.prNumber ?? ""} created`, {
-          description: task.result.repoFullName,
-          duration: 5_000,
-          closeButton: true,
-          action: {
-            label: "Open PR",
-            onClick: () => window.open(task.result?.prUrl, "_blank", "noopener,noreferrer"),
-          },
-        });
-      }
-    }
-
-    for (const task of changedTasks) {
       pendingPersistTasksRef.current.set(task.id, task);
     }
     schedulePersist();
@@ -767,9 +579,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     startGcpScan,
     startAwsScan,
     startAttackPathAnalysis,
-    startTerraformPreview,
-    startTerraformPreviewBatch,
-    startTerraformPr,
     startVerifyFix,
     retryTask,
     dismissTask,
@@ -780,9 +589,6 @@ export function TaskCenterProvider({ children }: { children: React.ReactNode }) 
     startGcpScan,
     startAwsScan,
     startAttackPathAnalysis,
-    startTerraformPreview,
-    startTerraformPreviewBatch,
-    startTerraformPr,
     startVerifyFix,
     retryTask,
     dismissTask,

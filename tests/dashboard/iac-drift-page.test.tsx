@@ -10,7 +10,7 @@ function renderPage() {
   );
 }
 
-describe("IacDriftPage PR remediation", () => {
+describe("IacDriftPage", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
@@ -38,17 +38,11 @@ describe("IacDriftPage PR remediation", () => {
       if (url.startsWith("/api/tasks")) {
         return { ok: true, json: async () => ({ tasks: [] }) } as Response;
       }
-      if (url.startsWith("/api/github/repos")) {
-        return { ok: true, json: async () => ({ repos: [] }) } as Response;
-      }
-      if (url.startsWith("/api/settings/github-remediation")) {
-        return { ok: true, json: async () => ({ defaults: null }) } as Response;
-      }
       return { ok: true, json: async () => ({}) } as Response;
     }) as unknown as typeof fetch;
   });
 
-  it("opens RemediateModal for detected drift items without Send to CLI", async () => {
+  it("renders detected drift items without Send to CLI or Create PR buttons", async () => {
     renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: /load sample/i }));
@@ -59,10 +53,6 @@ describe("IacDriftPage PR remediation", () => {
     });
 
     expect(screen.queryByRole("button", { name: /send to cli/i })).not.toBeInTheDocument();
-
-    const createPrButtons = screen.getAllByRole("button", { name: /create pr/i });
-    expect(createPrButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(createPrButtons[0]);
-    expect(await screen.findByText(/Phantom google_storage_bucket: shadow-bucket/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create pr/i })).not.toBeInTheDocument();
   });
 });

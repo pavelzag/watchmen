@@ -3,15 +3,13 @@
 import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import {
   Globe, Flame, Server, Database, Key, Shield, ChevronRight,
-  AlertTriangle, RefreshCw, Lock, User, Cloud, HardDrive, GitPullRequest,
+  AlertTriangle, RefreshCw, Lock, User, Cloud, HardDrive,
   Sparkles, Loader2, ChevronDown, ChevronUp, AlertCircle,
 } from "lucide-react";
 import { computeAttackPaths, type AttackNode, type AttackPath } from "@/lib/gcp/attack-paths";
 import type { AwsSecurityFinding, AwsSnapshot } from "@/lib/aws/types";
 import { computeAwsFindings } from "@/lib/aws-findings";
-import RemediateModal from "./RemediateModal";
 import ScanCloudButton from "@/components/ScanCloudButton";
-import { remediationTargetFromAttackPath } from "@/lib/github/remediation-targets";
 import { getActiveBrowserAIKey } from "@/lib/ai/browser-ai-keys";
 import { linkifyText } from "@/lib/utils/linkify";
 import CopyAiResponseButton from "@/components/CopyAiResponseButton";
@@ -490,7 +488,6 @@ export default function AttackPathsPage() {
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "critical" | "high">("all");
   const [cloudFilter, setCloudFilter] = useState<CloudFilter>("all");
-  const [showRemediate, setShowRemediate] = useState(false);
 
   const hasAwsCredentialsConfigured = useCallback(async () => {
     try {
@@ -621,7 +618,6 @@ export default function AttackPathsPage() {
   const visible = cloudFiltered.filter((p) => filter === "all" || p.severity === filter);
   const critCount = cloudFiltered.filter((p) => p.severity === "critical").length;
   const highCount = cloudFiltered.filter((p) => p.severity === "high").length;
-  const gcpRemediablePaths = visible.filter((path) => path.cloud === "gcp");
 
   return (
     <div className="space-y-6">
@@ -637,16 +633,6 @@ export default function AttackPathsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {gcpRemediablePaths.length > 0 && (
-            <button
-              onClick={() => setShowRemediate(true)}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs uppercase tracking-widest transition-all"
-              style={{ border: "1px solid var(--green)", color: "var(--green)", background: "rgba(0,170,43,0.06)" }}
-            >
-              <GitPullRequest className="w-3 h-3" />
-              Fix GCP with GitHub PR
-            </button>
-          )}
           <ScanCloudButton onScanComplete={handleLoad} variant="terminal" />
           <button
             onClick={handleRefreshClick}
@@ -763,10 +749,6 @@ export default function AttackPathsPage() {
             Loading cached snapshots and computing attack paths…
           </p>
         </div>
-      )}
-
-      {showRemediate && (
-        <RemediateModal targets={gcpRemediablePaths.map(remediationTargetFromAttackPath)} onClose={() => setShowRemediate(false)} />
       )}
     </div>
   );

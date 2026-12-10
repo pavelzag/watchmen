@@ -19,7 +19,7 @@ export interface RemediationPlanResult {
     approvalRequired: true;
     previewEligible: boolean;
     previewBlockedReason?: string;
-    nextAction: "terraform_preview" | "manual_review";
+    nextAction: "cli_handoff" | "manual_review";
   };
 }
 
@@ -70,15 +70,15 @@ List the resources that should be changed and why.
 List excluded resources and why. If none, say "None."
 
 ### Proposed Fix
-Describe the safest Terraform or manual remediation approach. Do not claim that a PR was created.
+Describe the safest IaC (Terraform, Kubernetes, Dockerfile) or manual remediation approach suitable for a developer or coding CLI (OpenCode, Claude Code, Codex). Do not claim that a PR was created.
 
 ### Review Checklist
-List concrete checks a reviewer should perform before approving a Terraform preview or PR.
+List concrete checks a reviewer should perform before applying or merging the fix.
 
 Rules:
 - This is a plan only. No cloud changes have been made.
-- Require explicit user approval before Terraform preview or PR creation.
-- If a resource is not eligible for automated Terraform remediation, say so.
+- Require explicit user review before applying any infrastructure or cloud changes.
+- If a resource is better handled via manual cloud console steps instead of IaC, say so.
 - Do not invent owners, repos, files, or commands not present in the input.
 - For expired service account key findings, do not invent key IDs, service account emails, or Terraform resource blocks. If the input does not provide a specific key ID, recommend manual verification/deletion instead of Terraform.
 - If the input only says a service account has expired keys, treat that as evidence of a stale snapshot unless the JSON explicitly includes the key metadata.
@@ -103,16 +103,9 @@ export async function planRemediation(params: {
   }
 
   const objective = params.input.objective?.trim() || `Plan remediation for ${findings.length} finding${findings.length === 1 ? "" : "s"}.`;
-  const selectedTargets = findings
-    .filter((finding) => finding.cloud === "gcp")
-    .map((finding) => remediationTargetFromFinding(toGcpSecurityFinding(finding)));
+  const selectedTargets = findings.map((finding) => remediationTargetFromFinding(toGcpSecurityFinding(finding)));
   const previewTargets = selectedTargets.filter((target) => target.autoRemediable !== false);
-  const excludedFindings = findings
-    .filter((finding) => finding.cloud !== "gcp")
-    .map((finding) => ({
-      ...finding,
-      reason: "Automated Terraform remediation is currently enabled only for GCP findings. Use this plan for manual AWS review until AWS remediation targets are validated.",
-    }));
+  const excludedFindings: Array<AgentCloudFinding & { reason: string }> = [];
 
   await recordAgentStep({
     runId: params.runId,
@@ -139,8 +132,8 @@ export async function planRemediation(params: {
     previewEligible,
     previewBlockedReason: previewEligible
       ? undefined
-      : "No selected findings are currently eligible for automated Terraform preview.",
-    nextAction: previewEligible ? "terraform_preview" as const : "manual_review" as const,
+      : "No selected findings are currently eligible for automated IaC remediation.",
+    nextAction: previewEligible ? "cli_handoff" as const : "manual_review" as const,
   };
 
   await recordAgentStep({

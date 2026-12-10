@@ -25,7 +25,7 @@ type SnapshotBundle = {
 
 export interface VerifyFixInput {
   sourceTaskId?: string;
-  sourceTaskKind?: "terraform_preview" | "terraform_pr";
+  sourceTaskKind?: string;
   repoFullName?: string;
   defaultBranch?: string;
   targets: RemediationTarget[];
@@ -36,7 +36,7 @@ export interface VerifyFixResult {
   verification: {
     ok: boolean;
     sourceTaskId?: string;
-    sourceTaskKind?: "terraform_preview" | "terraform_pr";
+    sourceTaskKind?: string;
     repoFullName?: string;
     defaultBranch?: string;
     fetchedAt?: string | null;
