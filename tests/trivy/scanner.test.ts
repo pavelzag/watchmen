@@ -113,6 +113,8 @@ describe("Trivy scanner", () => {
       expect(bin).toBe("trivy");
       expect(args).toContain("--image-src");
       expect(args).toContain("remote");
+      expect(args).toContain("--cache-backend");
+      expect(args).toContain("memory");
       expect(args).toContain("--scanners");
       expect(args).toContain("vuln");
       expect(args[args.length - 1]).toBe("europe-west3-docker.pkg.dev/acme-dev/cms/web@sha256:aaa");
@@ -188,5 +190,27 @@ describe("Trivy scanner", () => {
       "application/vnd.in-toto.provenance+dsse"
     );
     expect(extractUnsupportedArtifactType(new Error("manifest unknown"))).toBeNull();
+  });
+
+  it("serializes concurrent scanImageWithTrivy calls to avoid overlapping Trivy executions", async () => {
+    let active = 0;
+    let maxActive = 0;
+
+    mockExecFile.mockImplementation((_bin, _args, _opts, cb) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      setTimeout(() => {
+        active -= 1;
+        cb(null, { stdout: JSON.stringify({ Results: [] }), stderr: "" });
+      }, 15);
+    });
+
+    await Promise.all([
+      scanImageWithTrivy({ imageRef: "europe-west3-docker.pkg.dev/acme/cms/a@sha256:111" }),
+      scanImageWithTrivy({ imageRef: "europe-west3-docker.pkg.dev/acme/cms/b@sha256:222" }),
+    ]);
+
+    expect(maxActive).toBe(1);
+    expect(mockExecFile).toHaveBeenCalledTimes(2);
   });
 });

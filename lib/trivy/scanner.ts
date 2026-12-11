@@ -224,6 +224,22 @@ export function extractUnsupportedArtifactType(err: unknown): string | null {
   return match?.[1] ?? null;
 }
 
+let trivyLockChain: Promise<void> = Promise.resolve();
+
+async function withTrivyScanLock<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = trivyLockChain;
+  let release!: () => void;
+  trivyLockChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export async function scanImageWithTrivy(options: {
   imageRef: string;
   accessToken?: string | null;
@@ -250,6 +266,8 @@ export async function scanImageWithTrivy(options: {
     "image",
     "--image-src",
     "remote",
+    "--cache-backend",
+    "memory",
     "--format",
     "json",
     "--scanners",
@@ -269,24 +287,24 @@ export async function scanImageWithTrivy(options: {
     return stdout;
   };
 
-  let stdout: string;
-  try {
-    stdout = await runScan();
-  } catch (err) {
-    // If DB update failed (e.g. GHCR rate limit/transient network) and a pre-warmed DB exists, retry offline
-    const hasLocalDb = existsSync(path.join(cacheDir, "db", "trivy.db"));
-    const { message, stderr } = getRawErrorText(err);
-    const combined = `${message}\n${stderr}`;
-    if (hasLocalDb && /db|download|ghcr\.io/i.test(combined)) {
-      try {
-        stdout = await runScan(["--skip-db-update"]);
-      } catch (retryErr) {
-        throw new Error(formatTrivyError(retryErr));
+  const stdout = await withTrivyScanLock(async () => {
+    try {
+      return await runScan();
+    } catch (err) {
+      // If DB update failed (e.g. GHCR rate limit/transient network) and a pre-warmed DB exists, retry offline
+      const hasLocalDb = existsSync(path.join(cacheDir, "db", "trivy.db"));
+      const { message, stderr } = getRawErrorText(err);
+      const combined = `${message}\n${stderr}`;
+      if (hasLocalDb && /db|download|ghcr\.io/i.test(combined)) {
+        try {
+          return await runScan(["--skip-db-update"]);
+        } catch (retryErr) {
+          throw new Error(formatTrivyError(retryErr));
+        }
       }
-    } else {
       throw new Error(formatTrivyError(err));
     }
-  }
+  });
 
   const { vulnerabilities, summary } = parseTrivyReport(stdout);
   return {
