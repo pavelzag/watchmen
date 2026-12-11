@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Search,
   Shield,
+  Mail,
   X,
 } from "lucide-react";
 import {
@@ -38,6 +39,53 @@ import { useDemoMode } from "@/components/DemoModeProvider";
 
 const DEMO_AI_DISABLED_MESSAGE =
   "AI queries are disabled in the demo environment. For a preview with AI functionality or real, non-fake data, email zagalsky@gmail.com.";
+
+const ERROR_REPORT_EMAIL = "zagalsky@gmail.com";
+
+interface ScanErrorEntry {
+  imageRef: string;
+  error: string;
+}
+
+function formatScanErrorReport(params: {
+  loadError: string | null;
+  scanError: string | null;
+  scanErrors: ScanErrorEntry[];
+  gcpProjects: string[];
+}): string {
+  const lines: string[] = [
+    "Watchmen Container Scan Error Report",
+    `Timestamp: ${new Date().toISOString()}`,
+  ];
+  if (params.gcpProjects.length > 0) {
+    lines.push(`GCP Projects: ${params.gcpProjects.join(", ")}`);
+  }
+  if (params.loadError) {
+    lines.push("", "Load Error:", params.loadError);
+  }
+  if (params.scanErrors.length > 0) {
+    lines.push("", `Failed Image Scans (${params.scanErrors.length}):`);
+    for (const item of params.scanErrors) {
+      lines.push(`- ${item.imageRef}: ${item.error}`);
+    }
+  } else if (params.scanError) {
+    lines.push("", "Scan Error:", params.scanError);
+  }
+  return lines.join("\n");
+}
+
+function buildErrorMailtoHref(reportText: string, errorCount: number): string {
+  const subject =
+    errorCount > 0
+      ? `[Watchmen] Container scan error (${errorCount} failed)`
+      : "[Watchmen] Container scan error";
+  const maxBodyLength = 1800;
+  const body =
+    reportText.length > maxBodyLength
+      ? `${reportText.slice(0, maxBodyLength)}\n\n[Truncated — use "Copy all" in Watchmen to paste the full error report]`
+      : reportText;
+  return `mailto:${ERROR_REPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 
 const SEV_STYLES: Record<CveSeverity, { label: string; color: string; border: string; bg: string }> = {
   critical: { label: "CRITICAL", color: "#f87171", border: "#ef4444", bg: "#1a0606" },
@@ -617,6 +665,7 @@ export default function ContainerScanPage() {
   const [scanningRefs, setScanningRefs] = useState<Record<string, boolean>>({});
   const [scanningAll, setScanningAll] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanErrors, setScanErrors] = useState<ScanErrorEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [scannedAt, setScannedAt] = useState<string | null>(null);
@@ -657,9 +706,17 @@ export default function ContainerScanPage() {
     }
   }
 
-  async function runTrivyScan(imageRefs: string[], force = false) {
+  async function runTrivyScan(
+    imageRefs: string[],
+    force = false,
+    options?: { appendErrors?: boolean }
+  ) {
     if (imageRefs.length === 0) return;
-    setScanError(null);
+    const appendErrors = Boolean(options?.appendErrors);
+    if (!appendErrors) {
+      setScanError(null);
+      setScanErrors([]);
+    }
     setScanningRefs((prev) => {
       const next = { ...prev };
       for (const ref of imageRefs) next[ref] = true;
@@ -678,7 +735,7 @@ export default function ContainerScanPage() {
       }
 
       const scannedList = (data.scanned ?? []) as ImageScanResult[];
-      const errorsList = (data.errors ?? []) as Array<{ imageRef: string; error: string }>;
+      const errorsList = (data.errors ?? []) as ScanErrorEntry[];
 
       if (scannedList.length > 0) {
         const scannedByRef = new Map(scannedList.map((s) => [s.imageRef, s]));
@@ -686,10 +743,24 @@ export default function ContainerScanPage() {
       }
 
       if (errorsList.length > 0) {
-        setScanError(errorsList.map((e) => `${e.imageRef}: ${e.error}`).join("; "));
+        if (appendErrors) {
+          setScanErrors((prev) => {
+            const byRef = new Map(prev.map((entry) => [entry.imageRef, entry]));
+            for (const entry of errorsList) {
+              byRef.set(entry.imageRef, entry);
+            }
+            const merged = Array.from(byRef.values());
+            setScanError(merged.map((e) => `${e.imageRef}: ${e.error}`).join("; "));
+            return merged;
+          });
+        } else {
+          setScanErrors(errorsList);
+          setScanError(errorsList.map((e) => `${e.imageRef}: ${e.error}`).join("; "));
+        }
       }
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : "Trivy scan failed");
+      const msg = e instanceof Error ? e.message : "Trivy scan failed";
+      setScanError((prev) => (appendErrors && prev ? `${prev}; ${msg}` : msg));
     } finally {
       setScanningRefs((prev) => {
         const next = { ...prev };
@@ -705,11 +776,13 @@ export default function ContainerScanPage() {
       .map((r) => r.imageRef);
     if (refs.length === 0) return;
     setScanningAll(true);
+    setScanError(null);
+    setScanErrors([]);
     try {
       // The scan API processes at most SCAN_API_BATCH images per request — scan
       // in sequential batches until every unscanned image has been covered.
       for (let i = 0; i < refs.length; i += SCAN_API_BATCH) {
-        await runTrivyScan(refs.slice(i, i + SCAN_API_BATCH), false);
+        await runTrivyScan(refs.slice(i, i + SCAN_API_BATCH), false, { appendErrors: true });
       }
     } finally {
       setScanningAll(false);
@@ -1021,11 +1094,90 @@ export default function ContainerScanPage() {
         </div>
       </div>
 
-      {(error || scanError) && (
-        <div className="px-4 py-3 text-sm font-mono" style={{ border: "1px solid var(--red)", color: "var(--red)", background: "#1a0606" }}>
-          !! {error ?? scanError}
-        </div>
-      )}
+      {(error || scanError || scanErrors.length > 0) && (() => {
+        const errorReportText = formatScanErrorReport({
+          loadError: error,
+          scanError,
+          scanErrors,
+          gcpProjects,
+        });
+        const mailtoHref = buildErrorMailtoHref(errorReportText, scanErrors.length);
+
+        return (
+          <div
+            className="px-4 py-3 space-y-2.5 text-sm font-mono select-text"
+            style={{ border: "1px solid var(--red)", color: "var(--red)", background: "#1a0606" }}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {scanErrors.length > 0
+                    ? `Container Scan Errors (${scanErrors.length})`
+                    : "Container Scan Error"}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <CopyTextButton
+                  text={errorReportText}
+                  label={scanErrors.length > 1 ? "Copy all" : "Copy"}
+                  className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-normal normal-case tracking-normal border border-red-500/40 rounded text-red-200 hover:bg-red-500/15 transition-colors shrink-0"
+                />
+                <a
+                  href={mailtoHref}
+                  className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-normal normal-case tracking-normal border border-red-500/40 rounded text-red-200 hover:bg-red-500/15 transition-colors shrink-0"
+                  title={`Email error report to ${ERROR_REPORT_EMAIL}`}
+                >
+                  <Mail className="w-3 h-3" />
+                  <span>Send to {ERROR_REPORT_EMAIL}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setScanError(null);
+                    setScanErrors([]);
+                  }}
+                  aria-label="Dismiss scan errors"
+                  className="p-0.5 rounded text-red-300/80 hover:text-red-100 hover:bg-red-500/15 transition-colors"
+                  title="Dismiss"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <div className="text-xs break-all select-text">!! {error}</div>
+            )}
+
+            {scanErrors.length > 0 ? (
+              <div className="space-y-1.5">
+                {scanErrors.map((item) => {
+                  const lineText = `${item.imageRef}: ${item.error}`;
+                  return (
+                    <div
+                      key={item.imageRef}
+                      className="flex items-start justify-between gap-2 border-t border-red-500/20 pt-1.5 text-xs"
+                    >
+                      <div className="break-all select-text">!! {lineText}</div>
+                      <CopyTextButton
+                        text={lineText}
+                        label="Copy"
+                        className="flex items-center gap-1 px-2 py-0.5 text-[10px] border border-red-500/30 rounded text-red-200 hover:bg-red-500/15 transition-colors shrink-0"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              scanError && (
+                <div className="text-xs break-all select-text">!! {scanError}</div>
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {!loading && actionableWarnings.length > 0 && (
         <div

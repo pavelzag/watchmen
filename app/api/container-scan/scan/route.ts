@@ -5,7 +5,7 @@ import { getGcpAccessToken, useMockData } from "@/lib/gcp/client";
 import { getGcpContainerVulnerabilities, normalizeImageUri } from "@/lib/gcp/container-analysis";
 import { resolveGcpContainerScanContext } from "@/lib/gcp/container-scan-auth";
 import { getCachedContainerScans, saveCachedContainerScan } from "@/lib/container-scan-cache";
-import { isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
+import { formatTrivyError, isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
 import { MAX_SCAN_API_BATCH } from "@/lib/container-scanning";
 
 export async function POST(req: NextRequest) {
@@ -135,11 +135,16 @@ export async function POST(req: NextRequest) {
           scanStatusMessage: undefined,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[api/container-scan/scan] Trivy scan failed for ${target.imageRef}:`, msg);
+        const msg =
+          typeof formatTrivyError === "function"
+            ? formatTrivyError(err)
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        console.warn(`[api/container-scan/scan] Trivy scan failed for ${target.imageRef}:`, err);
         errors.push({
           imageRef: target.imageRef,
-          error: msg.split("\n")[0] || "Trivy scan failed",
+          error: msg || "Trivy scan failed",
         });
       }
     }

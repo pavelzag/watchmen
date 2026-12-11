@@ -135,6 +135,75 @@ export async function isTrivyAvailable(): Promise<boolean> {
   }
 }
 
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function getRawErrorText(err: unknown): { message: string; stderr: string; killed: boolean; signal?: string } {
+  const errObj = typeof err === "object" && err !== null ? (err as Record<string, unknown>) : null;
+  const message = err instanceof Error ? err.message : String(err);
+  const rawStderr = errObj?.stderr;
+  const stderr =
+    typeof rawStderr === "string"
+      ? rawStderr
+      : Buffer.isBuffer(rawStderr)
+        ? rawStderr.toString("utf8")
+        : "";
+  const killed = Boolean(errObj?.killed);
+  const signal = typeof errObj?.signal === "string" ? errObj.signal : undefined;
+  return {
+    message: stripAnsi(message),
+    stderr: stripAnsi(stderr),
+    killed,
+    signal,
+  };
+}
+
+export function formatTrivyError(err: unknown): string {
+  const { message, stderr, killed, signal } = getRawErrorText(err);
+  const combined = [stderr, message].filter(Boolean).join("\n");
+  const isTimeout =
+    killed ||
+    signal === "SIGTERM" ||
+    /context deadline exceeded|timed out/i.test(combined);
+
+  const stderrLines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const msgLines = message
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const msgDetailLines =
+    msgLines[0]?.startsWith("Command failed:") ? msgLines.slice(1) : msgLines;
+
+  const detailLines = stderrLines.length > 0 ? stderrLines : msgDetailLines;
+  const prioritized = detailLines.filter((line) => /\b(FATAL|ERROR)\b/i.test(line));
+  const selected = (prioritized.length > 0 ? prioritized : detailLines).slice(0, 4);
+
+  let detail = selected.join(" | ").trim();
+  if (detail.length > 500) {
+    detail = `${detail.slice(0, 497)}...`;
+  }
+
+  if (isTimeout) {
+    if (!detail || /^Command failed:/i.test(detail)) {
+      return "Trivy scan timed out after 120s";
+    }
+    if (!/timed out|deadline exceeded/i.test(detail)) {
+      return `Trivy scan timed out after 120s (${detail})`;
+    }
+  }
+
+  if (detail) {
+    return detail;
+  }
+
+  return msgLines[0] || "Trivy scan failed";
+}
+
 export async function scanImageWithTrivy(options: {
   imageRef: string;
   accessToken?: string | null;
@@ -184,11 +253,16 @@ export async function scanImageWithTrivy(options: {
   } catch (err) {
     // If DB update failed (e.g. GHCR rate limit/transient network) and a pre-warmed DB exists, retry offline
     const hasLocalDb = existsSync(path.join(cacheDir, "db", "trivy.db"));
-    const msg = err instanceof Error ? err.message : String(err);
-    if (hasLocalDb && /db|download|ghcr\.io/i.test(msg)) {
-      stdout = await runScan(["--skip-db-update"]);
+    const { message, stderr } = getRawErrorText(err);
+    const combined = `${message}\n${stderr}`;
+    if (hasLocalDb && /db|download|ghcr\.io/i.test(combined)) {
+      try {
+        stdout = await runScan(["--skip-db-update"]);
+      } catch (retryErr) {
+        throw new Error(formatTrivyError(retryErr));
+      }
     } else {
-      throw err;
+      throw new Error(formatTrivyError(err));
     }
   }
 

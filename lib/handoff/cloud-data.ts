@@ -19,7 +19,7 @@ import { getGhcrVulnerabilities } from "@/lib/github/ghcr-scanning";
 import { getDockerHubVulnerabilities } from "@/lib/dockerhub/dockerhub-scanning";
 import { getCachedContainerScans, mergeCachedTrivyScans, saveCachedContainerScan } from "@/lib/container-scan-cache";
 import { MAX_SCAN_API_BATCH, type ImageScanResult } from "@/lib/container-scanning";
-import { isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
+import { formatTrivyError, isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
 import type { GcpSnapshot, SecurityFinding } from "@/lib/gcp/types";
 
 export type CloudSnapshotResourceType =
@@ -636,10 +636,15 @@ export async function triggerContainerScanForMcp(
         summary: trivyOut.summary,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg =
+        typeof formatTrivyError === "function"
+          ? formatTrivyError(err)
+          : err instanceof Error
+            ? err.message
+            : String(err);
       errors.push({
         imageRef: target.imageRef,
-        error: msg.split("\n")[0] || "Trivy scan failed",
+        error: msg || "Trivy scan failed",
       });
     }
   }

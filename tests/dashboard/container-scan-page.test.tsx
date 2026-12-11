@@ -513,4 +513,83 @@ describe("ContainerScanPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /^All \(4\)/i }));
     expect(screen.getByText("low-img:1.0")).toBeInTheDocument();
   });
+
+  it("renders copyable scan errors and an email link to zagalsky@gmail.com", async () => {
+    mockFetchByRoute({
+      containerScan: () => ({
+        results: [
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:bdd",
+            imageName: "back-office@sha256:bdd",
+            cloud: "gcp",
+            accountId: "theinsite-dev",
+            scannedAt: "2026-12-10T05:56:27.000Z",
+            vulnerabilities: [],
+            summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+            scanStatus: "unscanned",
+          },
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-prod/cms-prod-ops/back-office@sha256:1bd",
+            imageName: "back-office@sha256:1bd",
+            cloud: "gcp",
+            accountId: "theinsite-prod",
+            scannedAt: "2026-12-10T05:56:30.000Z",
+            vulnerabilities: [],
+            summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+            scanStatus: "unscanned",
+          },
+        ],
+        warnings: [],
+        gcpProjects: ["theinsite-dev", "theinsite-prod"],
+        gcpAuthConfigured: true,
+        trivyAvailable: true,
+        scannedAt: "2026-12-11T04:16:00.000Z",
+      }),
+      containerScanPost: () => ({
+        scanned: [],
+        errors: [
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:bdd",
+            error: "FATAL scan error: unsupported media type",
+          },
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-prod/cms-prod-ops/back-office@sha256:1bd",
+            error: "Trivy scan timed out after 120s",
+          },
+        ],
+      }),
+    });
+
+    renderPage();
+
+    const scanAllBtn = await screen.findByRole("button", { name: /scan unscanned \(2\)/i });
+    fireEvent.click(scanAllBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Container Scan Errors \(2\)/i)).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/FATAL scan error: unsupported media type/i)).toBeInTheDocument();
+    expect(screen.getByText(/Trivy scan timed out after 120s/i)).toBeInTheDocument();
+
+    const copyAllBtn = screen.getByRole("button", { name: /copy all/i });
+    fireEvent.click(copyAllBtn);
+
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledTimes(1);
+    });
+    const copiedReport = (writeTextMock.mock.calls[0] as unknown[])[0] as string;
+    expect(copiedReport).toContain("Watchmen Container Scan Error Report");
+    expect(copiedReport).toContain("back-office@sha256:bdd: FATAL scan error: unsupported media type");
+    expect(copiedReport).toContain("back-office@sha256:1bd: Trivy scan timed out after 120s");
+
+    const mailLink = screen.getByRole("link", { name: /send to zagalsky@gmail\.com/i });
+    const href = mailLink.getAttribute("href") ?? "";
+    expect(href).toMatch(/^mailto:zagalsky@gmail\.com\?/);
+    expect(decodeURIComponent(href)).toContain("Container scan error (2 failed)");
+    expect(decodeURIComponent(href)).toContain("back-office@sha256:bdd");
+
+    fireEvent.click(screen.getByRole("button", { name: /dismiss scan errors/i }));
+    expect(screen.queryByText(/Container Scan Errors/i)).not.toBeInTheDocument();
+  });
 });

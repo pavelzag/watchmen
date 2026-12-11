@@ -47,10 +47,14 @@ jest.mock("@/lib/db", () => ({
   ensureContainerScanCacheTable: () => mockEnsureContainerScanCacheTable(),
 }));
 
-jest.mock("@/lib/trivy/scanner", () => ({
-  isTrivyAvailable: (...args: any[]) => mockIsTrivyAvailable(...args),
-  scanImageWithTrivy: (...args: any[]) => mockScanImageWithTrivy(...args),
-}));
+jest.mock("@/lib/trivy/scanner", () => {
+  const actual = jest.requireActual("@/lib/trivy/scanner");
+  return {
+    ...actual,
+    isTrivyAvailable: (...args: any[]) => mockIsTrivyAvailable(...args),
+    scanImageWithTrivy: (...args: any[]) => mockScanImageWithTrivy(...args),
+  };
+});
 
 jest.mock("@/lib/gcp/client", () => {
   const actual = jest.requireActual("@/lib/gcp/client");
@@ -382,6 +386,51 @@ describe("GET /api/container-scan", () => {
       const res = await POST_SCAN(req);
       expect(res.status).toBe(404);
       expect(mockScanImageWithTrivy).not.toHaveBeenCalled();
+    });
+
+    it("surfaces Trivy stderr details in errors instead of truncating to Command failed", async () => {
+      process.env.GCP_USE_ADC = "true";
+      process.env.GCP_PROJECTS = "acme-dev";
+      process.env.POSTGRES_URL = "postgresql://localhost/watchmen";
+      mockIsTrivyAvailable.mockResolvedValue(true);
+      mockAuth.mockResolvedValue({
+        user: { email: "pavel@acme.dev" },
+      });
+      mockGetGcpContainerVulnerabilities.mockResolvedValue([
+        {
+          imageRef: "europe-west3-docker.pkg.dev/acme-dev/cms/back-office@sha256:bdd",
+          imageName: "back-office@sha256:bdd",
+          cloud: "gcp",
+          accountId: "acme-dev",
+          scannedAt: "2026-12-10T05:56:27.380Z",
+          vulnerabilities: [],
+          summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+          scanStatus: "unscanned",
+        },
+      ]);
+      mockScanImageWithTrivy.mockRejectedValue(
+        Object.assign(
+          new Error("Command failed: trivy image --format json europe-west3-docker.pkg.dev/acme-dev/cms/back-office@sha256:bdd"),
+          { stderr: "FATAL  scan error: unable to inspect the image: unsupported media type" }
+        )
+      );
+
+      const req = new NextRequest("http://localhost:3000/api/container-scan/scan", {
+        method: "POST",
+        body: JSON.stringify({
+          imageRefs: ["europe-west3-docker.pkg.dev/acme-dev/cms/back-office@sha256:bdd"],
+        }),
+      });
+
+      const res = await POST_SCAN(req);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.errors).toEqual([
+        {
+          imageRef: "europe-west3-docker.pkg.dev/acme-dev/cms/back-office@sha256:bdd",
+          error: "FATAL  scan error: unable to inspect the image: unsupported media type",
+        },
+      ]);
     });
   });
 });

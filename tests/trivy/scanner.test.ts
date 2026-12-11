@@ -7,6 +7,7 @@ jest.mock("node:child_process", () => ({
 }));
 
 import {
+  formatTrivyError,
   isTrivyAvailable,
   isValidImageRef,
   parseTrivyReport,
@@ -124,5 +125,33 @@ describe("Trivy scanner", () => {
 
     expect(out.vulnerabilities).toEqual([]);
     expect(out.summary).toEqual({ critical: 0, high: 0, medium: 0, low: 0, negligible: 0 });
+  });
+
+  it("extracts actual stderr reason instead of generic Command failed prefix", async () => {
+    const execErr = Object.assign(
+      new Error("Command failed: trivy image --format json europe-west3-docker.pkg.dev/acme/ops/app@sha256:123"),
+      {
+        stderr:
+          "2026-12-11T04:00:00Z\tFATAL\tfatal error\timage scan error: scan error: unable to inspect the image: manifest unknown\n",
+      }
+    );
+
+    expect(formatTrivyError(execErr)).toContain("manifest unknown");
+    expect(formatTrivyError(execErr)).not.toContain("Command failed:");
+
+    mockExecFile.mockImplementation((_bin, _args, _opts, cb) => cb(execErr));
+    await expect(
+      scanImageWithTrivy({
+        imageRef: "europe-west3-docker.pkg.dev/acme/ops/app@sha256:123",
+      })
+    ).rejects.toThrow(/manifest unknown/);
+  });
+
+  it("formats timed out Trivy executions clearly", () => {
+    const timeoutErr = Object.assign(
+      new Error("Command failed: trivy image --timeout 120s repo/app@sha256:456"),
+      { killed: true, signal: "SIGTERM", stderr: "" }
+    );
+    expect(formatTrivyError(timeoutErr)).toBe("Trivy scan timed out after 120s");
   });
 });
