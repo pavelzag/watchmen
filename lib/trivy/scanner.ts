@@ -217,6 +217,13 @@ export function formatTrivyError(err: unknown): string {
   return msgLines[0] || "Trivy scan failed";
 }
 
+export function extractUnsupportedArtifactType(err: unknown): string | null {
+  const { message, stderr } = getRawErrorText(err);
+  const combined = `${stderr}\n${message}`;
+  const match = combined.match(/unsupported artifact type\s+"([^"]+)"/i);
+  return match?.[1] ?? null;
+}
+
 export async function scanImageWithTrivy(options: {
   imageRef: string;
   accessToken?: string | null;

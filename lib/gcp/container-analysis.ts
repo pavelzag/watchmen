@@ -20,6 +20,14 @@ export function normalizeImageUri(uri: string): string {
   return uri.trim().replace(/^https?:\/\//i, "");
 }
 
+const NON_IMAGE_ARTIFACT_MEDIA_TYPE_RE =
+  /in-toto|provenance|sbom|spdx|cyclonedx|cosign|dsse|sigstore|attestation|oci\.artifact/i;
+
+export function isNonContainerArtifactMediaType(mediaType?: string | null): boolean {
+  if (!mediaType) return false;
+  return NON_IMAGE_ARTIFACT_MEDIA_TYPE_RE.test(mediaType);
+}
+
 function buildImageName(uri: string, tags?: string[] | null): string {
   const normalized = normalizeImageUri(uri);
   const parts = normalized.split("/");
@@ -164,6 +172,9 @@ async function listArtifactRegistryDockerImages(projectId: string): Promise<{
         );
 
         for (const img of res.data?.dockerImages ?? []) {
+          if (isNonContainerArtifactMediaType(img.mediaType)) {
+            continue;
+          }
           const uri: string | undefined = img.uri ?? img.name ?? undefined;
           if (!uri) continue;
           const normUri = normalizeImageUri(uri);

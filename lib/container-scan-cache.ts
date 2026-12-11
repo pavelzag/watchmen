@@ -2,6 +2,8 @@ import { ensureContainerScanCacheTable, sql } from "./db";
 import type { ContainerVulnerability, ImageScanResult } from "./container-scanning";
 import { normalizeImageUri } from "./gcp/container-analysis";
 
+export const NON_IMAGE_ARTIFACT_SCANNER = "non-image-artifact";
+
 export interface CachedContainerScan {
   imageRef: string;
   cloud: string;
@@ -122,19 +124,24 @@ export async function mergeCachedTrivyScans(results: ImageScanResult[]): Promise
   const cachedMap = await getCachedContainerScans(unscannedRefs);
   if (cachedMap.size === 0) return results;
 
-  return results.map((r) => {
-    if (r.cloud !== "gcp" || r.scanStatus !== "unscanned") return r;
+  return results.flatMap((r) => {
+    if (r.cloud !== "gcp" || r.scanStatus !== "unscanned") return [r];
     const cached = cachedMap.get(normalizeImageUri(r.imageRef));
-    if (!cached) return r;
+    if (!cached) return [r];
+    if (cached.scanner === NON_IMAGE_ARTIFACT_SCANNER) {
+      return [];
+    }
 
-    return {
-      ...r,
-      vulnerabilities: cached.vulnerabilities,
-      summary: cached.summary,
-      scannedAt: cached.scannedAt,
-      scanner: cached.scanner || "trivy",
-      scanStatus: cached.vulnerabilities.length > 0 ? "scanned" : "clean",
-      scanStatusMessage: undefined,
-    };
+    return [
+      {
+        ...r,
+        vulnerabilities: cached.vulnerabilities,
+        summary: cached.summary,
+        scannedAt: cached.scannedAt,
+        scanner: cached.scanner || "trivy",
+        scanStatus: cached.vulnerabilities.length > 0 ? "scanned" : "clean",
+        scanStatusMessage: undefined,
+      },
+    ];
   });
 }

@@ -405,4 +405,48 @@ describe("GCP Artifact Registry & Container Analysis scanning", () => {
       scanStatusMessage: "Not yet scanned. Run a Trivy scan to check for vulnerabilities.",
     });
   });
+
+  it("filters out non-container OCI artifacts such as in-toto provenance attestations", async () => {
+    mockLocationsList.mockResolvedValue({
+      data: {
+        locations: [{ name: "projects/acme-dev/locations/europe-west3" }],
+      },
+    });
+    mockRepositoriesList.mockResolvedValue({
+      data: {
+        repositories: [
+          {
+            name: "projects/acme-dev/locations/europe-west3/repositories/cms-dev-ops",
+            format: "DOCKER",
+          },
+        ],
+      },
+    });
+    mockDockerImagesList.mockResolvedValue({
+      data: {
+        dockerImages: [
+          {
+            uri: "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:aaa",
+            tags: ["508fe6a"],
+            mediaType: "application/vnd.docker.distribution.manifest.v2+json",
+            updateTime: "2026-12-11T02:50:00Z",
+          },
+          {
+            uri: "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:bdd",
+            mediaType: "application/vnd.in-toto.provenance+dsse",
+            updateTime: "2026-12-10T05:56:27Z",
+          },
+        ],
+      },
+    });
+
+    const results = await getGcpContainerVulnerabilities("acme-dev", {
+      skipContainerAnalysis: true,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].imageRef).toBe(
+      "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:aaa"
+    );
+  });
 });

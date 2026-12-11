@@ -432,5 +432,51 @@ describe("GET /api/container-scan", () => {
         },
       ]);
     });
+
+    it("caches and skips non-container OCI artifacts (e.g. in-toto provenance) instead of failing", async () => {
+      process.env.GCP_USE_ADC = "true";
+      process.env.GCP_PROJECTS = "acme-dev";
+      process.env.POSTGRES_URL = "postgresql://localhost/watchmen";
+      mockIsTrivyAvailable.mockResolvedValue(true);
+      mockAuth.mockResolvedValue({
+        user: { email: "pavel@acme.dev" },
+      });
+      mockGetGcpContainerVulnerabilities.mockResolvedValue([
+        {
+          imageRef: "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:bdd",
+          imageName: "back-office@sha256:bdd",
+          cloud: "gcp",
+          accountId: "acme-dev",
+          scannedAt: "2026-12-10T05:56:27.380Z",
+          vulnerabilities: [],
+          summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+          scanStatus: "unscanned",
+        },
+      ]);
+      mockScanImageWithTrivy.mockRejectedValue(
+        new Error(
+          '* remote error: unsupported artifact type "application/vnd.in-toto.provenance+dsse" for image "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:bdd"'
+        )
+      );
+
+      const req = new NextRequest("http://localhost:3000/api/container-scan/scan", {
+        method: "POST",
+        body: JSON.stringify({
+          imageRefs: ["europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:bdd"],
+        }),
+      });
+
+      const res = await POST_SCAN(req);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.errors).toEqual([]);
+      expect(body.skipped).toEqual([
+        {
+          imageRef: "europe-west3-docker.pkg.dev/acme-dev/cms-dev-ops/back-office@sha256:bdd",
+          reason: "Non-container OCI artifact (application/vnd.in-toto.provenance+dsse)",
+        },
+      ]);
+      expect(mockSql).toHaveBeenCalled();
+    });
   });
 });

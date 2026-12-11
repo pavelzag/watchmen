@@ -592,4 +592,48 @@ describe("ContainerScanPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /dismiss scan errors/i }));
     expect(screen.queryByText(/Container Scan Errors/i)).not.toBeInTheDocument();
   });
+
+  it("removes skipped non-container OCI artifacts cleanly without showing an error banner", async () => {
+    mockFetchByRoute({
+      containerScan: () => ({
+        results: [
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:bdd",
+            imageName: "back-office@sha256:bdd",
+            cloud: "gcp",
+            accountId: "theinsite-dev",
+            scannedAt: "2026-12-10T05:56:27.000Z",
+            vulnerabilities: [],
+            summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+            scanStatus: "unscanned",
+          },
+        ],
+        warnings: [],
+        gcpProjects: ["theinsite-dev"],
+        gcpAuthConfigured: true,
+        trivyAvailable: true,
+        scannedAt: "2026-12-11T04:16:00.000Z",
+      }),
+      containerScanPost: () => ({
+        scanned: [],
+        skipped: [
+          {
+            imageRef: "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:bdd",
+            reason: "Non-container OCI artifact (application/vnd.in-toto.provenance+dsse)",
+          },
+        ],
+        errors: [],
+      }),
+    });
+
+    renderPage();
+
+    const scanAllBtn = await screen.findByRole("button", { name: /scan unscanned \(1\)/i });
+    fireEvent.click(scanAllBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/back-office@sha256:bdd/i)).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Container Scan Error/i)).not.toBeInTheDocument();
+  });
 });

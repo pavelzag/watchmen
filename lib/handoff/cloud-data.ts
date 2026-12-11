@@ -17,9 +17,19 @@ import { getAwsRegions } from "@/lib/aws/client";
 import { getAwsContainerVulnerabilities } from "@/lib/aws/ecr-scanning";
 import { getGhcrVulnerabilities } from "@/lib/github/ghcr-scanning";
 import { getDockerHubVulnerabilities } from "@/lib/dockerhub/dockerhub-scanning";
-import { getCachedContainerScans, mergeCachedTrivyScans, saveCachedContainerScan } from "@/lib/container-scan-cache";
+import {
+  getCachedContainerScans,
+  mergeCachedTrivyScans,
+  NON_IMAGE_ARTIFACT_SCANNER,
+  saveCachedContainerScan,
+} from "@/lib/container-scan-cache";
 import { MAX_SCAN_API_BATCH, type ImageScanResult } from "@/lib/container-scanning";
-import { formatTrivyError, isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
+import {
+  extractUnsupportedArtifactType,
+  formatTrivyError,
+  isTrivyAvailable,
+  scanImageWithTrivy,
+} from "@/lib/trivy/scanner";
 import type { GcpSnapshot, SecurityFinding } from "@/lib/gcp/types";
 
 export type CloudSnapshotResourceType =
@@ -600,12 +610,20 @@ export async function triggerContainerScanForMcp(
     scanStatus: string;
     summary: ImageScanResult["summary"];
   }> = [];
+  const skipped: Array<{ imageRef: string; reason: string }> = [];
   const errors: Array<{ imageRef: string; error: string }> = [];
 
   for (const target of targets) {
     const norm = normalizeImageUri(target.imageRef);
     const cached = cachedMap.get(norm);
     if (cached) {
+      if (cached.scanner === NON_IMAGE_ARTIFACT_SCANNER) {
+        skipped.push({
+          imageRef: target.imageRef,
+          reason: "Non-container OCI artifact (cached)",
+        });
+        continue;
+      }
       scanned.push({
         imageRef: target.imageRef,
         accountId: target.accountId,
@@ -636,6 +654,27 @@ export async function triggerContainerScanForMcp(
         summary: trivyOut.summary,
       });
     } catch (err) {
+      const artifactType =
+        typeof extractUnsupportedArtifactType === "function"
+          ? extractUnsupportedArtifactType(err)
+          : null;
+      if (artifactType) {
+        await saveCachedContainerScan({
+          imageRef: norm,
+          cloud: "gcp",
+          accountId: target.accountId,
+          scanner: NON_IMAGE_ARTIFACT_SCANNER,
+          vulnerabilities: [],
+          summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+          scannedAt: new Date().toISOString(),
+        });
+        skipped.push({
+          imageRef: target.imageRef,
+          reason: `Non-container OCI artifact (${artifactType})`,
+        });
+        continue;
+      }
+
       const msg =
         typeof formatTrivyError === "function"
           ? formatTrivyError(err)
@@ -651,8 +690,10 @@ export async function triggerContainerScanForMcp(
 
   return {
     scannedCount: scanned.length,
+    skippedCount: skipped.length,
     errorCount: errors.length,
     scanned,
+    skipped,
     errors,
   };
 }

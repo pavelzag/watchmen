@@ -4,8 +4,17 @@ import type { ImageScanResult } from "@/lib/container-scanning";
 import { getGcpAccessToken, useMockData } from "@/lib/gcp/client";
 import { getGcpContainerVulnerabilities, normalizeImageUri } from "@/lib/gcp/container-analysis";
 import { resolveGcpContainerScanContext } from "@/lib/gcp/container-scan-auth";
-import { getCachedContainerScans, saveCachedContainerScan } from "@/lib/container-scan-cache";
-import { formatTrivyError, isTrivyAvailable, scanImageWithTrivy } from "@/lib/trivy/scanner";
+import {
+  getCachedContainerScans,
+  NON_IMAGE_ARTIFACT_SCANNER,
+  saveCachedContainerScan,
+} from "@/lib/container-scan-cache";
+import {
+  extractUnsupportedArtifactType,
+  formatTrivyError,
+  isTrivyAvailable,
+  scanImageWithTrivy,
+} from "@/lib/trivy/scanner";
 import { MAX_SCAN_API_BATCH } from "@/lib/container-scanning";
 
 export async function POST(req: NextRequest) {
@@ -91,12 +100,20 @@ export async function POST(req: NextRequest) {
 
     const accessToken = await getGcpAccessToken();
     const scanned: ImageScanResult[] = [];
+    const skipped: Array<{ imageRef: string; reason: string }> = [];
     const errors: Array<{ imageRef: string; error: string }> = [];
 
     for (const target of targets) {
       const norm = normalizeImageUri(target.imageRef);
       const cached = cachedMap.get(norm);
       if (cached) {
+        if (cached.scanner === NON_IMAGE_ARTIFACT_SCANNER) {
+          skipped.push({
+            imageRef: target.imageRef,
+            reason: "Non-container OCI artifact (cached)",
+          });
+          continue;
+        }
         scanned.push({
           ...target,
           vulnerabilities: cached.vulnerabilities,
@@ -135,6 +152,27 @@ export async function POST(req: NextRequest) {
           scanStatusMessage: undefined,
         });
       } catch (err) {
+        const artifactType =
+          typeof extractUnsupportedArtifactType === "function"
+            ? extractUnsupportedArtifactType(err)
+            : null;
+        if (artifactType) {
+          await saveCachedContainerScan({
+            imageRef: norm,
+            cloud: "gcp",
+            accountId: target.accountId,
+            scanner: NON_IMAGE_ARTIFACT_SCANNER,
+            vulnerabilities: [],
+            summary: { critical: 0, high: 0, medium: 0, low: 0, negligible: 0 },
+            scannedAt: new Date().toISOString(),
+          });
+          skipped.push({
+            imageRef: target.imageRef,
+            reason: `Non-container OCI artifact (${artifactType})`,
+          });
+          continue;
+        }
+
         const msg =
           typeof formatTrivyError === "function"
             ? formatTrivyError(err)
@@ -151,6 +189,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       scanned,
+      skipped,
       errors,
     });
   } catch (err: any) {

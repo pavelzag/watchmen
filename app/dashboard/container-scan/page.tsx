@@ -735,11 +735,17 @@ export default function ContainerScanPage() {
       }
 
       const scannedList = (data.scanned ?? []) as ImageScanResult[];
+      const skippedList = (data.skipped ?? []) as Array<{ imageRef: string; reason: string }>;
       const errorsList = (data.errors ?? []) as ScanErrorEntry[];
 
-      if (scannedList.length > 0) {
+      if (scannedList.length > 0 || skippedList.length > 0) {
         const scannedByRef = new Map(scannedList.map((s) => [s.imageRef, s]));
-        setResults((prev) => prev.map((item) => scannedByRef.get(item.imageRef) ?? item));
+        const skippedRefs = new Set(skippedList.map((s) => s.imageRef));
+        setResults((prev) =>
+          prev
+            .filter((item) => !skippedRefs.has(item.imageRef))
+            .map((item) => scannedByRef.get(item.imageRef) ?? item)
+        );
       }
 
       if (errorsList.length > 0) {

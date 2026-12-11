@@ -7,6 +7,7 @@ jest.mock("node:child_process", () => ({
 }));
 
 import {
+  extractUnsupportedArtifactType,
   formatTrivyError,
   isTrivyAvailable,
   isValidImageRef,
@@ -177,5 +178,15 @@ describe("Trivy scanner", () => {
     expect(formatted).toContain("remote error:");
     expect(formatted).toContain("MANIFEST_UNKNOWN");
     expect(formatted).not.toContain("docker error:");
+  });
+
+  it("extracts unsupported artifact type from in-toto provenance Trivy errors", () => {
+    const provenanceErr = new Error(
+      '* remote error: unsupported artifact type "application/vnd.in-toto.provenance+dsse" for image "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:bdd"'
+    );
+    expect(extractUnsupportedArtifactType(provenanceErr)).toBe(
+      "application/vnd.in-toto.provenance+dsse"
+    );
+    expect(extractUnsupportedArtifactType(new Error("manifest unknown"))).toBeNull();
   });
 });
