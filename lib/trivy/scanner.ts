@@ -180,12 +180,25 @@ export function formatTrivyError(err: unknown): string {
     msgLines[0]?.startsWith("Command failed:") ? msgLines.slice(1) : msgLines;
 
   const detailLines = stderrLines.length > 0 ? stderrLines : msgDetailLines;
-  const prioritized = detailLines.filter((line) => /\b(FATAL|ERROR)\b/i.test(line));
-  const selected = (prioritized.length > 0 ? prioritized : detailLines).slice(0, 4);
+  const remoteLines = detailLines.filter((line) => /\*\s*remote error:/i.test(line));
+  const nonDaemonLines = detailLines.filter(
+    (line) => !/\*\s*(docker|containerd|podman)\s+error:/i.test(line)
+  );
+  const prioritized =
+    remoteLines.length > 0
+      ? remoteLines
+      : nonDaemonLines.filter((line) => /\b(FATAL|ERROR)\b/i.test(line));
+  const selected = (
+    prioritized.length > 0
+      ? prioritized
+      : nonDaemonLines.length > 0
+        ? nonDaemonLines
+        : detailLines
+  ).slice(0, 6);
 
   let detail = selected.join(" | ").trim();
-  if (detail.length > 500) {
-    detail = `${detail.slice(0, 497)}...`;
+  if (detail.length > 1500) {
+    detail = `${detail.slice(0, 1497)}...`;
   }
 
   if (isTimeout) {
@@ -228,6 +241,8 @@ export async function scanImageWithTrivy(options: {
 
   const baseArgs = [
     "image",
+    "--image-src",
+    "remote",
     "--format",
     "json",
     "--scanners",

@@ -110,6 +110,8 @@ describe("Trivy scanner", () => {
   it("passes oauth2accesstoken via env vars and scans imageRef safely", async () => {
     mockExecFile.mockImplementation((bin, args, opts, cb) => {
       expect(bin).toBe("trivy");
+      expect(args).toContain("--image-src");
+      expect(args).toContain("remote");
       expect(args).toContain("--scanners");
       expect(args).toContain("vuln");
       expect(args[args.length - 1]).toBe("europe-west3-docker.pkg.dev/acme-dev/cms/web@sha256:aaa");
@@ -153,5 +155,27 @@ describe("Trivy scanner", () => {
       { killed: true, signal: "SIGTERM", stderr: "" }
     );
     expect(formatTrivyError(timeoutErr)).toBe("Trivy scan timed out after 120s");
+  });
+
+  it("prioritizes remote error over local daemon socket errors without clipping", () => {
+    const multiSourceErr = Object.assign(
+      new Error("Command failed: trivy image ..."),
+      {
+        stderr: [
+          '2026-12-11T04:49:16Z\tFATAL\tFatal error\trun error: image scan error: unable to find the specified image "europe-west3-docker.pkg.dev/theinsite-dev/cms-dev-ops/back-office@sha256:' +
+            "a".repeat(64) +
+            '" in ["docker" "containerd" "podman" "remote"]: 4 errors occurred:',
+          "\t* docker error: unable to inspect the image: Cannot connect to the Docker daemon",
+          "\t* containerd error: containerd socket not found",
+          "\t* podman error: no podman socket found",
+          "\t* remote error: GET https://europe-west3-docker.pkg.dev/v2/theinsite-dev/cms-dev-ops/back-office/manifests/sha256:aaa: MANIFEST_UNKNOWN",
+        ].join("\n"),
+      }
+    );
+
+    const formatted = formatTrivyError(multiSourceErr);
+    expect(formatted).toContain("remote error:");
+    expect(formatted).toContain("MANIFEST_UNKNOWN");
+    expect(formatted).not.toContain("docker error:");
   });
 });
