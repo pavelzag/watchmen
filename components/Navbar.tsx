@@ -1,5 +1,6 @@
 import { auth, signOut } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { hasUserClusters } from "@/lib/kubernetes/clusters";
 import { ShieldAlert, Clock, ClipboardCheck, Settings, LogOut, IterationCw, Swords, Container, Radar } from "lucide-react";
 import Link from "next/link";
@@ -12,7 +13,7 @@ export default async function Navbar() {
   const user = session?.isDemoUser ? null : session?.user;
   let hasSelfManaged = false;
   if (session?.user?.email) {
-    if (session.isDemoUser || isDemoMode()) {
+    if (session.isDemoUser || isDemoMode() || useMockData()) {
       hasSelfManaged = true;
     } else {
       try {

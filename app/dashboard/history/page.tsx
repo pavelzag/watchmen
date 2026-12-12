@@ -96,14 +96,25 @@ export default function HistoryPage() {
 
   useEffect(() => {
     const existing = getSnapshots();
-    if (existing.length >= 2 || !isDemo) {
+    if (existing.length >= 2) {
       setSnapshots(existing);
       return;
     }
     fetch("/api/gcp/snapshot", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((snap: GcpSnapshot | null) => {
-        if (!snap) return;
+        if (!snap) {
+          setSnapshots(existing);
+          return;
+        }
+        const looksLikeMockSnapshot =
+          isDemo
+          || snap.snapshotId === "mock-snapshot"
+          || snap.projects.some((p) => p.projectId === "infra_core");
+        if (!looksLikeMockSnapshot) {
+          setSnapshots(existing);
+          return;
+        }
         const seeded = getDemoSnapshotHistory(snap);
         setSnapshots(seeded);
         if (seeded.length >= 2) {

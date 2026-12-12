@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { ensureAgentInstallTables, sql } from "@/lib/db";
 import { getDemoAgentEvents } from "@/lib/mock/demo-suite";
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   const offset = Math.max(Number(req.nextUrl.searchParams.get("offset")) || 0, 0);
   const email = session.user.email;
 
-  if (session.isDemoUser || isDemoMode()) {
+  if (session.isDemoUser || isDemoMode() || useMockData()) {
     return NextResponse.json({
       events: getDemoAgentEvents({
         cluster: cluster || undefined,

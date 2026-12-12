@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { listUserClusters, createUserCluster, hasInlineKubeconfig } from "@/lib/kubernetes/clusters";
 import { getDemoKubernetesClusters } from "@/lib/mock/runtime-events";
 
 export async function GET() {
   const session = await auth();
   if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (session.isDemoUser || isDemoMode()) {
+  if (session.isDemoUser || isDemoMode() || useMockData()) {
     return NextResponse.json({
       clusters: getDemoKubernetesClusters().map((c) => ({ ...c, hasKubeconfig: true })),
     });

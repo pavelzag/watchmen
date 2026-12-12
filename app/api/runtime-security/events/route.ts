@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { getDemoRuntimeLogSyncStates } from "@/lib/mock/runtime-events";
 import { groupRuntimeEventBursts, isProbeExposedOrError } from "@/lib/runtime-security";
 import { getRuntimeLogSyncStates, listRuntimeRequestEvents } from "@/lib/runtime-security-store";
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
   }
 
   const limit = Math.min(Number(req.nextUrl.searchParams.get("limit")) || 1000, 2000);
-  const demo = Boolean(session.isDemoUser || isDemoMode() || session.user.email === "demo@watchmen.dev");
+  const demo = Boolean(session.isDemoUser || isDemoMode() || useMockData() || session.user.email === "demo@watchmen.dev");
   const [events, syncStates] = await Promise.all([
     listRuntimeRequestEvents(session.user.email, limit),
     demo

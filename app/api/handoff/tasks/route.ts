@@ -14,6 +14,8 @@ import {
   type HandoffTool,
 } from "@/lib/handoff/tasks";
 
+import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { getDemoHandoffTasks } from "@/lib/mock/demo-suite";
 
 const VALID_TOOLS = new Set<HandoffTool>(["any", "opencode", "claude", "codex"]);
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
   if (!actor) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (actor.isDemoUser) {
+  if (actor.isDemoUser || isDemoMode() || useMockData()) {
     const { searchParams } = new URL(req.url);
     return NextResponse.json(
       getDemoHandoffTasks({

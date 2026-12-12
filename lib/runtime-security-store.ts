@@ -1,5 +1,6 @@
 import { ensureAgentInstallTables, ensureRuntimeSecurityTables, sql } from "@/lib/db";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { enrichRuntimeEventGeo } from "@/lib/ip-geolocation";
 import { DEMO_RUNTIME_RULES, getDemoRuntimeRequestEvents } from "@/lib/mock/runtime-events";
 import {
@@ -481,7 +482,7 @@ export async function listRuntimeRequestEvents(userEmail: string, limit = 100): 
   }
 
   const demoEvents =
-    userEmail === "demo@watchmen.dev" || isDemoMode()
+    userEmail === "demo@watchmen.dev" || isDemoMode() || useMockData()
       ? getDemoRuntimeRequestEvents(rules)
       : [];
 
@@ -497,7 +498,7 @@ export async function listRuntimeRequestEvents(userEmail: string, limit = 100): 
 }
 
 async function seedDefaultRuntimeSecurityRules(userEmail: string): Promise<void> {
-  const isDemo = userEmail === "demo@watchmen.dev" || isDemoMode();
+  const isDemo = userEmail === "demo@watchmen.dev" || isDemoMode() || useMockData();
   const seedList = isDemo ? DEMO_RUNTIME_RULES : DEFAULT_RUNTIME_SECURITY_RULES;
 
   const existing = await sql<{ id: string }>`

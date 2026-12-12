@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import {
   ensureLiveTraceBusListener,
   getRecentLiveTraceEventsAsync,
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   const email = session?.user?.email ?? "anonymous";
 
   await ensureLiveTraceBusListener();
-  const isDemo = Boolean(session?.isDemoUser || isDemoMode());
+  const isDemo = Boolean(session?.isDemoUser || isDemoMode() || useMockData());
   const busRecent = await getRecentLiveTraceEventsAsync(email);
   const recent = isDemo && busRecent.length === 0 ? getDemoLiveTraceEvents() : busRecent;
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { resolveHandoffActor } from "@/lib/handoff/store";
 import { isDemoMode } from "@/lib/demo-mode";
+import { useMockData } from "@/lib/gcp/client";
 import { getDemoRuntimeLogSyncStates, getDemoRuntimeRequestEvents, DEMO_RUNTIME_RULES } from "@/lib/mock/runtime-events";
 import { groupRuntimeEventBursts, isProbeExposedOrError } from "@/lib/runtime-security";
 import { ensureGcpSnapshotTable, sql } from "@/lib/db";
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (actor.isDemoUser || isDemoMode()) {
+  if (actor.isDemoUser || isDemoMode() || useMockData()) {
     return NextResponse.json({
       projects: ["acme-prod", "acme-staging"],
       syncStates: getDemoRuntimeLogSyncStates(),
@@ -92,7 +93,7 @@ export async function POST(req: NextRequest) {
     ? body.projectIds.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
     : undefined;
 
-  if (actor.isDemoUser || isDemoMode()) {
+  if (actor.isDemoUser || isDemoMode() || useMockData()) {
     const demoEvents = getDemoRuntimeRequestEvents(DEMO_RUNTIME_RULES).filter(
       (e) => e.sourceKind === "cloud_run_log",
     );
