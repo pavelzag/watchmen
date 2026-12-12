@@ -24,7 +24,7 @@ function buildKemControls(snapshot: GcpSnapshot): ControlResult[] {
       "Cloud SQL Data-in-Transit TLS Enforcement",
       "Cloud SQL instances must require SSL/TLS for all client connections so database traffic is encrypted in transit and eligible for TLS 1.3/PQC upgrades.",
       "high",
-      "Enable 'Require SSL' on all Cloud SQL instances and use Cloud SQL Auth Proxy or private VPC connectivity.",
+      "Set Cloud SQL ip_configuration.ssl_mode to ENCRYPTED_ONLY or TRUSTED_CLIENT_CERTIFICATE_REQUIRED and use Cloud SQL Auth Proxy or private VPC connectivity.",
       checkCloudSQLSSL(snapshot)
     ),
   ];

@@ -468,6 +468,7 @@ function buildGcpContext(intent: QueryIntent, snapshot: GcpSnapshot): any {
       publicIp: db.publicIp,
       backupEnabled: db.backupEnabled,
       requireSsl: db.requireSsl,
+      sslMode: db.sslMode,
     }));
   }
 

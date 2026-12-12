@@ -119,6 +119,7 @@ export interface CloudSqlInstance {
   publicIp?: string;
   backupEnabled: boolean;
   requireSsl: boolean;
+  sslMode?: string;
 }
 
 export interface BigQueryDataset {

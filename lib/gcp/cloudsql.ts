@@ -1,5 +1,6 @@
 import { google } from "googleapis";
 import { initGoogleAuth, useMockData, logFetchWarning, withProjectRetry } from "./client";
+import { isCloudSqlSslEnforced } from "@/lib/compliance/checks";
 import type { CloudSqlInstance } from "./types";
 
 async function getMockCloudSqlInstances(): Promise<CloudSqlInstance[]> {
@@ -23,7 +24,8 @@ async function getRealCloudSqlInstances(projectIds: string[]): Promise<CloudSqlI
         state: inst.state ?? "UNKNOWN",
         publicIp: inst.ipAddresses?.find((ip) => ip.type === "PRIMARY")?.ipAddress ?? undefined,
         backupEnabled: inst.settings?.backupConfiguration?.enabled ?? false,
-        requireSsl: inst.settings?.ipConfiguration?.requireSsl ?? false,
+        requireSsl: isCloudSqlSslEnforced(inst.settings?.ipConfiguration),
+        sslMode: inst.settings?.ipConfiguration?.sslMode ?? undefined,
       }));
     })
   );

@@ -158,10 +158,34 @@ export function checkCloudSQLBackup(snapshot: GcpSnapshot): Pick<ControlResult, 
   return evidence.length === 0 ? pass() : result("fail", evidence);
 }
 
+const CLOUD_SQL_ENFORCED_SSL_MODES = new Set([
+  "ENCRYPTED_ONLY",
+  "TRUSTED_CLIENT_CERTIFICATE_REQUIRED",
+]);
+
+/**
+ * Determine whether a Cloud SQL instance enforces TLS/SSL connections.
+ *
+ * GCP Cloud SQL deprecated `ipConfiguration.requireSsl` in favor of `sslMode`.
+ * For PostgreSQL and MySQL, `sslMode = "ENCRYPTED_ONLY"` enforces TLS on every
+ * connection while the API still reports `requireSsl = false` (`requireSsl` is
+ * only `true` for `TRUSTED_CLIENT_CERTIFICATE_REQUIRED`). Per GCP's API spec,
+ * `sslMode` takes precedence over `requireSsl` when set to a concrete mode.
+ */
+export function isCloudSqlSslEnforced(
+  config?: { sslMode?: string | null; requireSsl?: boolean | null } | null
+): boolean {
+  const mode = config?.sslMode?.trim().toUpperCase();
+  if (mode && mode !== "SSL_MODE_UNSPECIFIED") {
+    return CLOUD_SQL_ENFORCED_SSL_MODES.has(mode);
+  }
+  return Boolean(config?.requireSsl);
+}
+
 /** Cloud SQL instances must require SSL connections. */
 export function checkCloudSQLSSL(snapshot: GcpSnapshot): Pick<ControlResult, "status" | "evidence"> {
   const evidence = (snapshot.cloudSqlInstances ?? [])
-    .filter((inst) => !inst.requireSsl)
+    .filter((inst) => !isCloudSqlSslEnforced(inst))
     .map((inst) => ({ name: inst.name, projectId: inst.projectId }));
   return evidence.length === 0 ? pass() : result("fail", evidence);
 }

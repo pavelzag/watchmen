@@ -104,7 +104,7 @@ function buildCC6Controls(snapshot: GcpSnapshot): ControlResult[] {
       "Cloud SQL SSL Required",
       "Cloud SQL instances must require SSL for all client connections to encrypt data in transit.",
       "high",
-      "Enable 'Require SSL' in the Cloud SQL instance settings and update all client connection strings.",
+      "Set Cloud SQL ip_configuration.ssl_mode to ENCRYPTED_ONLY or TRUSTED_CLIENT_CERTIFICATE_REQUIRED and update all client connection strings.",
       checkCloudSQLSSL(snapshot)
     ),
     makeControl(

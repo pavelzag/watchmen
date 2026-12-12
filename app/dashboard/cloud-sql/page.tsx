@@ -185,6 +185,11 @@ export default function CloudSqlPage() {
                 ? <span className="font-mono text-orange-300 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{selected.publicIp}</span>
                 : "Private only"}
             />
+            <DrawerField
+              label="SSL / TLS"
+              value={selected.sslMode ?? (selected.requireSsl ? "Required" : "Not enforced")}
+              mono
+            />
           </DrawerSection>
         )}
       </DetailDrawer>
