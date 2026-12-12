@@ -501,6 +501,10 @@ export async function syncGcpSuspiciousRequests(options: {
           `timestamp>="${since}"`,
           `(httpRequest.status>=400 OR httpRequest.requestMethod!="GET")`,
           `NOT httpRequest.userAgent:"GoogleStackdriverMonitoring-UptimeChecks"`,
+          `NOT httpRequest.userAgent:"Google-Cloud-Scheduler"`,
+          `NOT httpRequest.userAgent:"GitHub-Hookshot"`,
+          `NOT httpRequest.userAgent:"opencode/"`,
+          `NOT (httpRequest.requestMethod="POST" AND httpRequest.status=204)`,
         ].join(" AND ");
 
         const rawEntries: RawCloudRunLogEntry[] = [];
