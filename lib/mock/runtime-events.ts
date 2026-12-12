@@ -1,10 +1,12 @@
 import type { LiveTraceIngressEvent } from "@/lib/live-trace-bus";
 import {
   applyRuntimeDecision,
+  classifySuspiciousRequest,
   DEFAULT_RUNTIME_SECURITY_RULES,
   type RuntimeRequestEvent,
   type RuntimeSecurityRule,
 } from "@/lib/runtime-security";
+import type { RuntimeLogSyncStateRecord } from "@/lib/runtime-security-store";
 
 export const DEMO_RUNTIME_RULES: RuntimeSecurityRule[] = [
   ...DEFAULT_RUNTIME_SECURITY_RULES,
@@ -442,11 +444,260 @@ const DEMO_REQUEST_SEEDS: DemoRequestSeed[] = [
   },
 ];
 
+export function getDemoRuntimeLogSyncStates(): RuntimeLogSyncStateRecord[] {
+  const now = Date.now();
+  return [
+    {
+      projectId: "acme-prod",
+      lastSyncedAt: new Date(now - 90_000).toISOString(),
+      lastEntryTs: new Date(now - 45_000).toISOString(),
+      eventsIngested: 44,
+      status: "ok",
+      error: null,
+      excludedServices: ["billing-api"],
+    },
+    {
+      projectId: "acme-staging",
+      lastSyncedAt: new Date(now - 95_000).toISOString(),
+      lastEntryTs: new Date(now - 180_000).toISOString(),
+      eventsIngested: 6,
+      status: "ok",
+      error: null,
+      excludedServices: [],
+    },
+  ];
+}
+
+function buildDemoCloudRunBurstEvents(now: number, rules: RuntimeSecurityRule[]): RuntimeRequestEvent[] {
+  const events: RuntimeRequestEvent[] = [];
+
+  const pushProbe = (input: {
+    id: string;
+    ageMs: number;
+    projectId: string;
+    service: string;
+    host: string;
+    method: string;
+    path: string;
+    statusCode: number;
+    sourceIp: string;
+    isProxiedIp?: boolean;
+    sourceGeo?: RuntimeRequestEvent["sourceGeo"];
+    userAgent: string;
+  }) => {
+    const evaluated = applyRuntimeDecision(
+      {
+        id: input.id,
+        ts: new Date(now - input.ageMs).toISOString(),
+        sourceIp: input.sourceIp,
+        isProxiedIp: input.isProxiedIp,
+        sourceGeo: input.sourceGeo,
+        method: input.method,
+        path: input.path,
+        host: input.host,
+        projectId: input.projectId,
+        userAgent: input.userAgent,
+        sourceKind: "cloud_run_log",
+        sourceEventId: input.id,
+        statusCode: input.statusCode,
+        destinationService: input.service,
+        destinationNamespace: input.projectId,
+        destinationWorkload: `${input.service}-00018`,
+      },
+      rules,
+    );
+    const classified = classifySuspiciousRequest({
+      method: input.method,
+      path: input.path,
+      userAgent: input.userAgent,
+      host: input.host,
+      statusCode: input.statusCode,
+    });
+    const matchedRuleIds = evaluated.matchedRuleIds.length > 0
+      ? evaluated.matchedRuleIds
+      : classified.primaryCategory
+        ? [`builtin:${classified.primaryCategory}`]
+        : [];
+    events.push({
+      ...evaluated,
+      attackCategory: classified.primaryCategory,
+      decision: evaluated.decision === "allow" ? "flagged" : evaluated.decision,
+      matchedRuleIds,
+      reasons: [...new Set([...(evaluated.reasons ?? []), ...classified.reasons])],
+      highestSeverity: classified.severity ?? evaluated.highestSeverity ?? "medium",
+    });
+  };
+
+  // 1. Belgian secret & Spring Boot scanner burst (24 rapid probes via GCP ALB proxy IPv6)
+  const beSecretPaths = [
+    "/.env",
+    "/2023/.env",
+    "/2022/.env",
+    "/2021/.env",
+    "/.env.production",
+    "/.env.local.bak",
+    "/terraform.tfstate.backup",
+    "/terraform.tfvars.json",
+    "/aws-credentials.json",
+    "/gcp-credentials.json",
+    "/application_default_credentials.json",
+    "/claude_desktop_config.json",
+    "/wp-config.php.backup",
+    "/db_backup.sql.gz",
+    "/database.sqlite",
+    "/client_secret.json",
+    "/s3-credentials.json",
+    "/firebase-credentials.json",
+    "/config.production.json",
+    "/credentials.yaml",
+    "/aws_secret_config.php",
+    "/secrets.json",
+    "/.git/HEAD",
+    "/.aws/credentials",
+  ];
+  beSecretPaths.forEach((p, idx) => {
+    pushProbe({
+      id: `demo-gcp-be-env-${idx + 1}`,
+      ageMs: 42 * 60_000 + idx * 350,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      method: "GET",
+      path: p,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:2ab:349d:224c:c200",
+      isProxiedIp: true,
+      sourceGeo: { lat: 50.8503, lon: 4.3517, country: "BE", region: "Belgium" },
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    });
+  });
+
+  // 2. Spring Actuator wave (same Belgian scanner)
+  ["/actuator/env", "/actuator/configprops", "/actuator/heapdump"].forEach((p, idx) => {
+    pushProbe({
+      id: `demo-gcp-be-act-${idx + 1}`,
+      ageMs: 42 * 60_000 + 9_500 + idx * 250,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      method: "GET",
+      path: p,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:2ab:349d:224c:c200",
+      isProxiedIp: true,
+      sourceGeo: { lat: 50.8503, lon: 4.3517, country: "BE", region: "Belgium" },
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    });
+  });
+
+  // 3. CMS / WordPress exploit burst on portal.acme.example (Netherlands)
+  [
+    "/wp-json/gravitysmtp/v1/tests/mock-data",
+    "/index.php?rest_route=/gravitysmtp/v1/tests/mock-data&page=gravitysmtp-settings",
+    "/wp-login.php",
+    "/wp-json/batch/v1",
+    "/setup-config.php",
+  ].forEach((p, idx) => {
+    pushProbe({
+      id: `demo-gcp-nl-cms-${idx + 1}`,
+      ageMs: 18 * 60_000 + idx * 600,
+      projectId: "acme-prod",
+      service: "portal-gateway",
+      host: "portal.acme.example",
+      method: "GET",
+      path: p,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:1c1:caaf:82d2:1276",
+      isProxiedIp: true,
+      sourceGeo: { lat: 52.3676, lon: 4.9041, country: "NL", region: "Netherlands" },
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    });
+  });
+
+  // 4. Python API & management config recon wave (Germany)
+  [
+    "/v0/management/config",
+    "/v8/management/config",
+    "/management.html",
+    "/console/api/setup",
+    "/api/config",
+    "/api/v1/version",
+    "/firebase-config.js",
+    "/artifactory/api/system/ping",
+  ].forEach((p, idx) => {
+    pushProbe({
+      id: `demo-gcp-de-recon-${idx + 1}`,
+      ageMs: 3 * 60 * 60_000 + idx * 900,
+      projectId: "acme-prod",
+      service: "portal-gateway",
+      host: "portal.acme.example",
+      method: "GET",
+      path: p,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:1c1:caaf:5ff:6126",
+      isProxiedIp: true,
+      sourceGeo: { lat: 50.1109, lon: 8.6821, country: "DE", region: "Germany" },
+      userAgent: "python-requests/2.34.2",
+    });
+  });
+
+  // 5. Contact/lead enrichment scraper wave (US)
+  ["/contact", "/contact-us", "/about", "/team", "/legal", "/imprint"].forEach((p, idx) => {
+    pushProbe({
+      id: `demo-gcp-us-scrape-${idx + 1}`,
+      ageMs: 95 * 60_000 + idx * 800,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      method: "GET",
+      path: p,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:2ab:349d:a89e:1e11",
+      isProxiedIp: true,
+      sourceGeo: { lat: 37.7749, lon: -122.4194, country: "US", region: "United States" },
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    });
+  });
+
+  // 6. Direct-IP masscan & ScreenConnect/VPN probes on staging ALB IP
+  [
+    { path: "/", ua: "masscan-fp/1.0" },
+    { path: "/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest", ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126" },
+    { path: "/vpn/index.html", ua: "Mozilla/5.0 (X11; Linux x86_64) Chrome/141.0.0.0 Safari/537.36" },
+    { path: "/dana-na/auth/url_default/welcome.cgi", ua: "Mozilla/5.0 (X11; Linux x86_64) Chrome/141.0.0.0 Safari/537.36" },
+    { path: "/por/login_auth.csp", ua: "Mozilla/5.0 (X11; Linux x86_64) Chrome/141.0.0.0 Safari/537.36" },
+    { path: "/phpinfo", ua: "Mozilla/5.0 (compatible; CensysInspect/1.1; +https://about.censys.io/)" },
+  ].forEach((item, idx) => {
+    pushProbe({
+      id: `demo-gcp-stg-ip-${idx + 1}`,
+      ageMs: 6 * 60 * 60_000 + idx * 1200,
+      projectId: "acme-staging",
+      service: "staging-gateway",
+      host: "35.246.183.203",
+      method: "GET",
+      path: item.path,
+      statusCode: 404,
+      sourceIp: "fda3:e722:ac3:cc00:2da:f409:820c:73ca",
+      isProxiedIp: true,
+      sourceGeo: { lat: 51.5074, lon: -0.1278, country: "GB", region: "United Kingdom" },
+      userAgent: item.ua,
+    });
+  });
+
+  return events;
+}
+
 export function getDemoRuntimeRequestEvents(rules: RuntimeSecurityRule[]): RuntimeRequestEvent[] {
   const effectiveRules = rules.length > 0 ? rules : DEMO_RUNTIME_RULES;
   const now = Date.now();
-  return DEMO_REQUEST_SEEDS.map((seed) =>
-    applyRuntimeDecision(
+  const baseSeeds = DEMO_REQUEST_SEEDS.map((seed) => {
+    const classified = classifySuspiciousRequest({
+      method: seed.method,
+      path: seed.path,
+      bodySample: seed.bodySample,
+      statusCode: seed.statusCode,
+    });
+    return applyRuntimeDecision(
       {
         id: seed.id,
         ts: new Date(now - seed.ageMs).toISOString(),
@@ -455,6 +706,10 @@ export function getDemoRuntimeRequestEvents(rules: RuntimeSecurityRule[]): Runti
         sourceGeo: seed.sourceGeo,
         method: seed.method,
         path: seed.path,
+        projectId: "acme-prod",
+        host: `${seed.destinationService}.acme.example`,
+        sourceKind: "demo",
+        attackCategory: classified.primaryCategory,
         contentType: seed.contentType,
         bodySize: seed.bodySize,
         bodySample: seed.bodySample,
@@ -465,7 +720,11 @@ export function getDemoRuntimeRequestEvents(rules: RuntimeSecurityRule[]): Runti
         destinationWorkload: seed.destinationWorkload,
       },
       effectiveRules,
-    )
+    );
+  });
+
+  return [...baseSeeds, ...buildDemoCloudRunBurstEvents(now, effectiveRules)].sort(
+    (a, b) => Date.parse(b.ts) - Date.parse(a.ts),
   );
 }
 

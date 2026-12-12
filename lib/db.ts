@@ -356,6 +356,13 @@ export async function ensureRuntimeSecurityTables(): Promise<void> {
       await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_region TEXT`;
       await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_city TEXT`;
       await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_country TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS project_id TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS host TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS user_agent TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_kind TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_event_id TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS attack_category TEXT`;
+      await sql`ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS is_proxied_ip BOOLEAN NOT NULL DEFAULT FALSE`;
       await sql`
         CREATE INDEX IF NOT EXISTS idx_runtime_request_events_lookup
           ON runtime_request_events (user_email, ts DESC)
@@ -363,6 +370,19 @@ export async function ensureRuntimeSecurityTables(): Promise<void> {
       await sql`
         CREATE INDEX IF NOT EXISTS idx_runtime_request_events_matched_rules
           ON runtime_request_events USING GIN (matched_rule_ids)
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS runtime_log_sync_state (
+          user_email       TEXT NOT NULL,
+          project_id       TEXT NOT NULL,
+          last_synced_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          last_entry_ts    TIMESTAMPTZ,
+          events_ingested  INT NOT NULL DEFAULT 0,
+          status           TEXT NOT NULL DEFAULT 'ok',
+          error            TEXT,
+          excluded_services JSONB NOT NULL DEFAULT '[]',
+          PRIMARY KEY (user_email, project_id)
+        )
       `;
     }).catch((error) => {
       runtimeSecurityTablesReady = null;

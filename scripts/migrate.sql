@@ -227,9 +227,28 @@ ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_lon DOUBL
 ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_region TEXT;
 ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_city TEXT;
 ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_geo_country TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS project_id TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS host TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS user_agent TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_kind TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS source_event_id TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS attack_category TEXT;
+ALTER TABLE runtime_request_events ADD COLUMN IF NOT EXISTS is_proxied_ip BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_runtime_request_events_lookup
   ON runtime_request_events (user_email, ts DESC);
+
+CREATE TABLE IF NOT EXISTS runtime_log_sync_state (
+  user_email        TEXT NOT NULL,
+  project_id        TEXT NOT NULL,
+  last_synced_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_entry_ts     TIMESTAMPTZ,
+  events_ingested   INT NOT NULL DEFAULT 0,
+  status            TEXT NOT NULL DEFAULT 'ok',
+  error             TEXT,
+  excluded_services JSONB NOT NULL DEFAULT '[]',
+  PRIMARY KEY (user_email, project_id)
+);
 
 CREATE TABLE IF NOT EXISTS live_trace_events (
   id          TEXT NOT NULL,

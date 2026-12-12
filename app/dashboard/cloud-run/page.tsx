@@ -5,7 +5,8 @@ import DetailPageHeader from "@/components/DetailPageHeader";
 import DetailDrawer, { DrawerSection, DrawerField, StatusBadge } from "@/components/DetailDrawer";
 import ExportButton from "@/components/ExportButton";
 import { cn } from "@/lib/utils";
-import { ChevronUp, ChevronDown, ExternalLink, AlertTriangle } from "lucide-react";
+import { ChevronUp, ChevronDown, ExternalLink, AlertTriangle, ShieldAlert } from "lucide-react";
+import Link from "next/link";
 import type { CloudRunService, GcpSnapshot } from "@/lib/gcp/types";
 
 type SortField = "name" | "region" | "status";
@@ -194,6 +195,15 @@ export default function CloudRunPage() {
                 </a>
               </DrawerSection>
             )}
+            <DrawerSection label="Runtime Security">
+              <Link
+                href={`/dashboard/runtime?project=${encodeURIComponent(selected.projectId)}&service=${encodeURIComponent(selected.name)}`}
+                className="inline-flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition-colors hover:bg-amber-500/20"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                View suspicious requests in Runtime Security
+              </Link>
+            </DrawerSection>
             <DrawerSection label="IAM Policy">
               {selected.iamPolicy.bindings.length === 0 ? (
                 <p className="text-xs text-slate-500">No bindings.</p>

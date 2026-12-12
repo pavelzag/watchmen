@@ -1,10 +1,24 @@
 # Watchmen
 
-Current version: **v0.10.0**
+Current version: **v0.12.0**
 
 Cloud security posture management, compliance, and live request tracing — for AWS and GCP — in a single dashboard.
 
-Watchmen scans your cloud infrastructure for misconfigurations, runs SOC 2 Type II and ISO 27001:2022 compliance checks, answers natural-language questions about your environment, and lets you watch live Kubernetes request traffic flow in real time.
+Watchmen scans your cloud infrastructure for misconfigurations, runs SOC 2 Type II and ISO 27001:2022 compliance checks, ingests and classifies suspicious Cloud Run & edge HTTP probes, answers natural-language questions about your environment, and lets you watch live Kubernetes request traffic flow in real time.
+
+---
+
+## v0.12.0 — Cloud Run & Edge Suspicious Request Visibility
+
+- **GCP Cloud Logging Threat Ingestion (`lib/gcp/runtime-log-ingest.ts`, `/api/runtime-security/sync/gcp-logs`)**:
+  - Pulls suspicious HTTP requests from Cloud Run (`run.googleapis.com/requests`) across all monitored GCP projects with idempotent `insertId` deduplication, noise filtering (skipping uptime checks, `/healthz`, scheduler ticks, and benign beacons), optional `SITE_PAGE_VIEW` country correlation onto the 3D globe, GCP ALB proxy IPv6 detection, and Cloud Logging exclusion awareness.
+- **Expanded Attack Vector Engine & Burst Grouping (`lib/runtime-security.ts`)**:
+  - Added classifiers for `sensitive_file_probe` (`.env*`, Terraform state, credentials, SQL dumps, backups), `spring_actuator_probe`, `cms_exploit_probe` (WordPress plugins, ScreenConnect, VPN logins), `api_recon_probe`, `scanner_user_agent` (including truncated bot UAs), `contact_scraper`, and `direct_ip_probe`.
+  - Automatically escalates high-signal probes returning `2xx` or `5xx` to `critical`, and collapses rapid scanner waves into expandable bursts.
+- **Visual Threat Log on `/dashboard/runtime` (`app/dashboard/trace/SuspiciousRequestsPanel.tsx`)**:
+  - Added **Sync Cloud Logs** toolbar (`1h` / `24h` / `7d` / `14d`), threat KPI strip (**Probe 2xx / 5xx Hits**, Scanner Bursts, Top Target & Vector), stacked **Activity Timeline** chart, **Bursts** grouped view, multi-facet filter bar, AI investigation triggers, copyable Terraform `log_config` helper for ALB client IPs, and `/dashboard/cloud-run` service deep-links.
+  - Extended `/api/watchmen/v1/runtime/requests`, `/summary`, and MCP tools (`watchmen_list_runtime_requests`, `watchmen_get_runtime_summary`) with `projectId`, `service`, `host`, and `attackCategory` filtering and burst metrics.
+- See [Watchmen v0.12 Cloud Run & Edge Threat Visibility](docs/v0.12-cloud-run-threat-visibility.md).
 
 ---
 

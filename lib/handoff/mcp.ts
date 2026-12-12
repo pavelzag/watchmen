@@ -283,7 +283,7 @@ export const WATCHMEN_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "watchmen_list_runtime_requests",
     description:
-      "Query Watchmen runtime security request events by decision (allow, flagged, would_block, blocked), method, pathPrefix, severity, or ruleId.",
+      "Query Watchmen runtime security request events by decision (allow, flagged, would_block, blocked), method, pathPrefix, severity, ruleId, projectId, service, host, or attackCategory.",
     inputSchema: {
       type: "object",
       properties: {
@@ -292,6 +292,10 @@ export const WATCHMEN_MCP_TOOLS: McpToolDefinition[] = [
         pathPrefix: { type: "string" },
         severity: { type: "string", enum: ["low", "medium", "high", "critical"] },
         ruleId: { type: "string" },
+        projectId: { type: "string" },
+        service: { type: "string" },
+        host: { type: "string" },
+        attackCategory: { type: "string" },
         limit: { type: "number" },
       },
     },
@@ -710,12 +714,20 @@ export async function handleMcpJsonRpc(
           pathPrefix: typeof args.pathPrefix === "string" ? args.pathPrefix : undefined,
           severity: typeof args.severity === "string" ? (args.severity as RuntimeSecuritySeverity) : undefined,
           ruleId: typeof args.ruleId === "string" ? args.ruleId : undefined,
+          projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+          service: typeof args.service === "string" ? args.service : undefined,
+          host: typeof args.host === "string" ? args.host : undefined,
+          attackCategory: typeof args.attackCategory === "string" ? args.attackCategory : undefined,
           limit: typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 25,
         });
         const text = data.events.length
           ? `Found ${data.total} runtime request(s) (showing ${data.events.length}):\n` +
             data.events
-              .map((e) => `- ${e.id} [${e.decision.toUpperCase()}] ${e.method ?? "HTTP"} ${e.path ?? "/"} (status=${e.statusCode ?? "-"})`)
+              .map((e) => {
+                const target = e.host ?? e.destinationService ?? "";
+                const cat = e.attackCategory ? ` [${e.attackCategory}]` : "";
+                return `- ${e.id} [${e.decision.toUpperCase()}]${cat} ${e.method ?? "HTTP"} ${target}${e.path ?? "/"} (status=${e.statusCode ?? "-"})`;
+              })
               .join("\n")
           : "No matching runtime requests found.";
         return okResult(id, toolText(text, data));

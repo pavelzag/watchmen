@@ -4,8 +4,12 @@ import { enrichRuntimeEventGeo } from "@/lib/ip-geolocation";
 import { DEMO_RUNTIME_RULES, getDemoRuntimeRequestEvents } from "@/lib/mock/runtime-events";
 import {
   DEFAULT_RUNTIME_SECURITY_RULES,
+  groupRuntimeEventBursts,
+  isProbeExposedOrError,
   normalizeAgentEventRow,
+  type KnownAttackVectorId,
   type RuntimeRequestEvent,
+  type RuntimeRequestSourceKind,
   type RuntimeSecurityDecisionAction,
   type RuntimeSecurityRule,
   type RuntimeSecurityRuleCondition,
@@ -42,6 +46,13 @@ type RuntimeEventRow = {
   source_geo_country: string | null;
   method: string | null;
   path: string | null;
+  host: string | null;
+  project_id: string | null;
+  user_agent: string | null;
+  source_kind: RuntimeRequestSourceKind | null;
+  source_event_id: string | null;
+  attack_category: KnownAttackVectorId | null;
+  is_proxied_ip: boolean | null;
   content_type: string | null;
   body_size: number | null;
   body_sample: string | null;
@@ -55,6 +66,16 @@ type RuntimeEventRow = {
   reasons: string[];
   highest_severity: RuntimeRequestEvent["highestSeverity"] | null;
 };
+
+export interface RuntimeLogSyncStateRecord {
+  projectId: string;
+  lastSyncedAt: string;
+  lastEntryTs: string | null;
+  eventsIngested: number;
+  status: string;
+  error: string | null;
+  excludedServices: string[];
+}
 
 export async function getRuntimeSecurityRules(userEmail: string): Promise<RuntimeSecurityRule[]> {
   await ensureRuntimeSecurityTables();
@@ -193,7 +214,7 @@ export async function deleteRuntimeSecurityRule(userEmail: string, id: string): 
 
 export async function saveRuntimeRequestEvent(userEmail: string, event: RuntimeRequestEvent): Promise<void> {
   await ensureRuntimeSecurityTables();
-  const enrichedEvent = await enrichRuntimeEventGeo(event);
+  const enrichedEvent = event.isProxiedIp ? event : await enrichRuntimeEventGeo(event);
   await sql`
     INSERT INTO runtime_request_events (
       user_email,
@@ -209,6 +230,13 @@ export async function saveRuntimeRequestEvent(userEmail: string, event: RuntimeR
       source_geo_country,
       method,
       path,
+      host,
+      project_id,
+      user_agent,
+      source_kind,
+      source_event_id,
+      attack_category,
+      is_proxied_ip,
       content_type,
       body_size,
       body_sample,
@@ -236,6 +264,13 @@ export async function saveRuntimeRequestEvent(userEmail: string, event: RuntimeR
       ${enrichedEvent.sourceGeo?.country ?? null},
       ${enrichedEvent.method ?? null},
       ${enrichedEvent.path ?? null},
+      ${enrichedEvent.host ?? null},
+      ${enrichedEvent.projectId ?? null},
+      ${enrichedEvent.userAgent ?? null},
+      ${enrichedEvent.sourceKind ?? null},
+      ${enrichedEvent.sourceEventId ?? null},
+      ${enrichedEvent.attackCategory ?? null},
+      ${Boolean(enrichedEvent.isProxiedIp)},
       ${enrichedEvent.contentType ?? null},
       ${enrichedEvent.bodySize ?? null},
       ${enrichedEvent.bodySample ?? null},
@@ -261,6 +296,13 @@ export async function saveRuntimeRequestEvent(userEmail: string, event: RuntimeR
       source_geo_country = EXCLUDED.source_geo_country,
       method = EXCLUDED.method,
       path = EXCLUDED.path,
+      host = EXCLUDED.host,
+      project_id = EXCLUDED.project_id,
+      user_agent = EXCLUDED.user_agent,
+      source_kind = EXCLUDED.source_kind,
+      source_event_id = EXCLUDED.source_event_id,
+      attack_category = EXCLUDED.attack_category,
+      is_proxied_ip = EXCLUDED.is_proxied_ip,
       content_type = EXCLUDED.content_type,
       body_size = EXCLUDED.body_size,
       body_sample = EXCLUDED.body_sample,
@@ -273,6 +315,101 @@ export async function saveRuntimeRequestEvent(userEmail: string, event: RuntimeR
       matched_rule_ids = EXCLUDED.matched_rule_ids,
       reasons = EXCLUDED.reasons,
       highest_severity = EXCLUDED.highest_severity
+  `;
+}
+
+export async function saveRuntimeRequestEventsBatch(
+  userEmail: string,
+  events: RuntimeRequestEvent[],
+): Promise<number> {
+  if (events.length === 0) return 0;
+  await ensureRuntimeSecurityTables();
+
+  const CHUNK_SIZE = 15;
+  let saved = 0;
+  for (let i = 0; i < events.length; i += CHUNK_SIZE) {
+    const chunk = events.slice(i, i + CHUNK_SIZE);
+    await Promise.all(chunk.map((ev) => saveRuntimeRequestEvent(userEmail, ev)));
+    saved += chunk.length;
+  }
+  return saved;
+}
+
+export async function getRuntimeLogSyncStates(userEmail: string): Promise<RuntimeLogSyncStateRecord[]> {
+  await ensureRuntimeSecurityTables();
+  const result = await sql<{
+    project_id: string;
+    last_synced_at: Date;
+    last_entry_ts: Date | null;
+    events_ingested: number;
+    status: string;
+    error: string | null;
+    excluded_services: string[] | null;
+  }>`
+    SELECT
+      project_id,
+      last_synced_at,
+      last_entry_ts,
+      events_ingested,
+      status,
+      error,
+      excluded_services
+    FROM runtime_log_sync_state
+    WHERE user_email = ${userEmail}
+    ORDER BY last_synced_at DESC
+  `;
+
+  return result.rows.map((row) => ({
+    projectId: row.project_id,
+    lastSyncedAt: row.last_synced_at.toISOString(),
+    lastEntryTs: row.last_entry_ts ? row.last_entry_ts.toISOString() : null,
+    eventsIngested: row.events_ingested ?? 0,
+    status: row.status,
+    error: row.error ?? null,
+    excludedServices: Array.isArray(row.excluded_services) ? row.excluded_services : [],
+  }));
+}
+
+export async function upsertRuntimeLogSyncState(
+  userEmail: string,
+  state: {
+    projectId: string;
+    lastEntryTs?: string | null;
+    eventsIngested: number;
+    status: "ok" | "error";
+    error?: string | null;
+    excludedServices?: string[];
+  },
+): Promise<void> {
+  await ensureRuntimeSecurityTables();
+  await sql`
+    INSERT INTO runtime_log_sync_state (
+      user_email,
+      project_id,
+      last_synced_at,
+      last_entry_ts,
+      events_ingested,
+      status,
+      error,
+      excluded_services
+    )
+    VALUES (
+      ${userEmail},
+      ${state.projectId},
+      NOW(),
+      ${state.lastEntryTs ?? null},
+      ${state.eventsIngested},
+      ${state.status},
+      ${state.error ?? null},
+      ${JSON.stringify(state.excludedServices ?? [])}::jsonb
+    )
+    ON CONFLICT (user_email, project_id) DO UPDATE SET
+      last_synced_at = NOW(),
+      last_entry_ts = COALESCE(EXCLUDED.last_entry_ts, runtime_log_sync_state.last_entry_ts),
+      events_ingested = EXCLUDED.events_ingested,
+      status = EXCLUDED.status,
+      error = EXCLUDED.error,
+      excluded_services = EXCLUDED.excluded_services
   `;
 }
 
@@ -294,6 +431,13 @@ export async function listRuntimeRequestEvents(userEmail: string, limit = 100): 
       source_geo_country,
       method,
       path,
+      host,
+      project_id,
+      user_agent,
+      source_kind,
+      source_event_id,
+      attack_category,
+      is_proxied_ip,
       content_type,
       body_size,
       body_sample,
@@ -402,6 +546,11 @@ export interface RuntimeRequestQueryFilters {
   statusCode?: number;
   ruleId?: string;
   severity?: RuntimeSecuritySeverity;
+  projectId?: string;
+  service?: string;
+  host?: string;
+  attackCategory?: string;
+  sourceKind?: string;
   limit?: number;
   cursor?: number;
   sort?: "asc" | "desc";
@@ -417,6 +566,11 @@ export function filterRuntimeRequestEvents(
   const pathPrefix = filters.pathPrefix?.trim();
   const sourceIp = filters.sourceIp?.trim();
   const sourceIpClass = filters.sourceIpClass?.trim();
+  const projectId = filters.projectId?.trim();
+  const service = filters.service?.trim();
+  const host = filters.host?.trim().toLowerCase();
+  const attackCategory = filters.attackCategory?.trim();
+  const sourceKind = filters.sourceKind?.trim();
 
   let filtered = events.filter((event) => {
     const tsMs = Date.parse(event.ts);
@@ -430,6 +584,11 @@ export function filterRuntimeRequestEvents(
     if (filters.statusCode !== undefined && event.statusCode !== filters.statusCode) return false;
     if (filters.ruleId && !event.matchedRuleIds.includes(filters.ruleId)) return false;
     if (filters.severity && event.highestSeverity !== filters.severity) return false;
+    if (projectId && event.projectId !== projectId) return false;
+    if (service && event.destinationService !== service) return false;
+    if (host && (event.host ?? "").toLowerCase() !== host) return false;
+    if (attackCategory && event.attackCategory !== attackCategory) return false;
+    if (sourceKind && event.sourceKind !== sourceKind) return false;
     return true;
   });
 
@@ -486,6 +645,9 @@ export async function getRuntimeSecuritySummary(
   };
   const ruleCounts = new Map<string, number>();
   const pathCounts = new Map<string, number>();
+  const categoryCounts = new Map<string, number>();
+  const hostCounts = new Map<string, number>();
+  let probeSuccessOrErrorCount = 0;
 
   for (const event of queried.events) {
     byDecision[event.decision] = (byDecision[event.decision] ?? 0) + 1;
@@ -497,6 +659,16 @@ export async function getRuntimeSecuritySummary(
     }
     if (event.decision !== "allow" && event.path) {
       pathCounts.set(event.path, (pathCounts.get(event.path) ?? 0) + 1);
+    }
+    if (event.attackCategory) {
+      categoryCounts.set(event.attackCategory, (categoryCounts.get(event.attackCategory) ?? 0) + 1);
+    }
+    const targetHost = event.host ?? event.destinationService;
+    if (targetHost) {
+      hostCounts.set(targetHost, (hostCounts.get(targetHost) ?? 0) + 1);
+    }
+    if (isProbeExposedOrError(event)) {
+      probeSuccessOrErrorCount += 1;
     }
   }
 
@@ -515,10 +687,23 @@ export async function getRuntimeSecuritySummary(
     .slice(0, 10)
     .map(([path, count]) => ({ path, count }));
 
+  const byAttackCategory = Object.fromEntries(
+    [...categoryCounts.entries()].sort((a, b) => b[1] - a[1]),
+  );
+  const topTargetedHosts = [...hostCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([host, count]) => ({ host, count }));
+  const bursts = groupRuntimeEventBursts(queried.events);
+
   return {
     totalRequests: queried.total,
     byDecision,
     bySeverity,
+    byAttackCategory,
+    topTargetedHosts,
+    probeSuccessOrErrorCount,
+    burstCount: bursts.length,
     activeRuleCount: rules.filter((r) => r.enabled).length,
     enforcingRuleCount: rules.filter((r) => r.enabled && r.mode === "enforce" && (r.action === "block" || r.action === "would_block")).length,
     topMatchedRules,
@@ -544,6 +729,13 @@ function eventFromRow(row: RuntimeEventRow): RuntimeRequestEvent {
       },
     method: row.method ?? undefined,
     path: row.path ?? undefined,
+    host: row.host ?? undefined,
+    projectId: row.project_id ?? undefined,
+    userAgent: row.user_agent ?? undefined,
+    sourceKind: row.source_kind ?? undefined,
+    sourceEventId: row.source_event_id ?? undefined,
+    attackCategory: row.attack_category ?? undefined,
+    isProxiedIp: row.is_proxied_ip ?? undefined,
     contentType: row.content_type ?? undefined,
     bodySize: row.body_size ?? undefined,
     bodySample: row.body_sample ?? undefined,

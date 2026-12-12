@@ -15,17 +15,30 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type {
-  RuntimeRequestEvent,
-  RuntimeSecurityAction,
-  RuntimeSecurityRule,
-  RuntimeSecurityRuleCondition,
-  RuntimeSecurityRuleMode,
-  RuntimeSecuritySeverity,
+import {
+  KNOWN_ATTACK_VECTORS,
+  groupRuntimeEventBursts,
+  type RuntimeRequestEvent,
+  type RuntimeSecurityAction,
+  type RuntimeSecurityRule,
+  type RuntimeSecurityRuleCondition,
+  type RuntimeSecurityRuleMode,
+  type RuntimeSecuritySeverity,
 } from "@/lib/runtime-security";
+import type { RuntimeLogSyncStateRecord } from "@/lib/runtime-security-store";
 import { openCommandPalette } from "@/components/CommandPalette";
+import {
+  AlbProxyInfoCallout,
+  EMPTY_THREAT_FILTERS,
+  SuspiciousBurstsList,
+  SuspiciousFilterBar,
+  SuspiciousThreatOverview,
+  applyThreatFilters,
+  categoryStyle,
+  type ThreatFilterState,
+} from "./SuspiciousRequestsPanel";
 
-type RuntimeTab = "requests" | "alerts" | "rules";
+type RuntimeTab = "bursts" | "requests" | "alerts" | "rules";
 type RuntimeMapWindow = "1m" | "5m" | "15m" | "1h" | "all";
 type RuntimeEventSortKey = "time" | "source" | "method" | "path" | "status" | "decision" | "rule";
 type SortDirection = "asc" | "desc";
@@ -315,12 +328,17 @@ function windowLabel(windowValue: RuntimeMapWindow) {
 }
 
 export default function RuntimeSecurityPanel() {
-  const [tab, setTab] = useState<RuntimeTab>("requests");
+  const [tab, setTab] = useState<RuntimeTab>("bursts");
   const [globeExpanded, setGlobeExpanded] = useState(false);
   const [minimizedGlobeHeight, setMinimizedGlobeHeight] = useState<number | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<RuntimeRequestEvent | null>(null);
   const [rules, setRules] = useState<RuntimeSecurityRule[]>([]);
   const [events, setEvents] = useState<RuntimeRequestEvent[]>([]);
+  const [syncStates, setSyncStates] = useState<RuntimeLogSyncStateRecord[]>([]);
+  const [syncingLogs, setSyncingLogs] = useState(false);
+  const [lookback, setLookback] = useState<"1h" | "24h" | "7d" | "14d">("7d");
+  const [syncBanner, setSyncBanner] = useState<string | null>(null);
+  const [threatFilters, setThreatFilters] = useState<ThreatFilterState>(EMPTY_THREAT_FILTERS);
   const [loading, setLoading] = useState(true);
   const [savingRuleId, setSavingRuleId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -333,10 +351,23 @@ export default function RuntimeSecurityPanel() {
     conditionValue: "",
   });
 
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const serviceParam = sp.get("service") ?? sp.get("host") ?? "";
+    const projectParam = sp.get("project") ?? sp.get("projectId") ?? "";
+    if (serviceParam || projectParam) {
+      setThreatFilters((prev) => ({
+        ...prev,
+        serviceOrHost: serviceParam || prev.serviceOrHost,
+        projectId: projectParam || prev.projectId,
+      }));
+    }
+  }, []);
+
   const loadEvents = useCallback(async () => {
     setError(null);
     try {
-      const eventsRes = await fetch("/api/runtime-security/events?limit=1200", { cache: "no-store" });
+      const eventsRes = await fetch("/api/runtime-security/events?limit=1500", { cache: "no-store" });
       if (!eventsRes.ok) {
         const body = await eventsRes.json().catch(() => ({}));
         setError(body.error ?? "Runtime security data unavailable");
@@ -345,12 +376,45 @@ export default function RuntimeSecurityPanel() {
 
       const eventsBody = await eventsRes.json();
       setEvents(eventsBody.events ?? []);
+      if (Array.isArray(eventsBody.syncStates)) {
+        setSyncStates(eventsBody.syncStates);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Runtime security data unavailable");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const syncCloudLogs = useCallback(async () => {
+    setSyncingLogs(true);
+    setError(null);
+    setSyncBanner(null);
+    try {
+      const res = await fetch("/api/runtime-security/sync/gcp-logs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lookback,
+          projectIds: threatFilters.projectId ? [threatFilters.projectId] : undefined,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(body.error ?? "Failed to sync GCP Cloud Run logs");
+        return;
+      }
+      const syncedCount = Array.isArray(body.projectsSynced) ? body.projectsSynced.length : 0;
+      setSyncBanner(
+        `Synced ${syncedCount} project(s) (${body.lookback ?? lookback}): ${body.eventsIngested ?? 0} suspicious requests · ${body.burstsDetected ?? 0} bursts · ${body.criticalProbeHits ?? 0} critical probe hits`,
+      );
+      await loadEvents();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync GCP Cloud Run logs");
+    } finally {
+      setSyncingLogs(false);
+    }
+  }, [loadEvents, lookback, threatFilters.projectId]);
 
   const loadRules = useCallback(async () => {
     setError(null);
@@ -384,17 +448,25 @@ export default function RuntimeSecurityPanel() {
     };
   }, [load, loadEvents, loadRules]);
 
+  const filteredEvents = useMemo(
+    () => applyThreatFilters(events, threatFilters),
+    [events, threatFilters],
+  );
+  const bursts = useMemo(
+    () => groupRuntimeEventBursts(filteredEvents),
+    [filteredEvents],
+  );
   const matchedEvents = useMemo(
-    () => events.filter((event) => event.decision !== "allow"),
-    [events],
+    () => filteredEvents.filter((event) => event.decision !== "allow"),
+    [filteredEvents],
   );
   const ruleById = useMemo(() => new Map(rules.map((rule) => [rule.id, rule])), [rules]);
   const globePoints = useMemo(
-    () => events
+    () => filteredEvents
       .slice()
       .sort((a, b) => eventTimestampMs(b) - eventTimestampMs(a))
       .map(globePointFromEvent),
-    [events],
+    [filteredEvents],
   );
 
   const startMinimizedGlobeResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -531,6 +603,18 @@ export default function RuntimeSecurityPanel() {
         </div>
       </div>
 
+      <SuspiciousThreatOverview
+        events={filteredEvents}
+        bursts={bursts}
+        syncStates={syncStates}
+        syncing={syncingLogs}
+        lookback={lookback}
+        onLookbackChange={setLookback}
+        onSync={syncCloudLogs}
+        syncBanner={syncBanner}
+        onDismissBanner={() => setSyncBanner(null)}
+      />
+
       <div className="border-b border-slate-800/70 px-4 py-3">
         <RuntimeRequestGlobe
           points={globePoints}
@@ -555,7 +639,7 @@ export default function RuntimeSecurityPanel() {
 
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800/70 px-4 py-2">
         <div className="flex items-center gap-2">
-          {(["requests", "alerts", "rules"] as RuntimeTab[]).map((item) => (
+          {(["bursts", "requests", "alerts", "rules"] as RuntimeTab[]).map((item) => (
             <button
               key={item}
               onClick={() => setTab(item)}
@@ -566,7 +650,7 @@ export default function RuntimeSecurityPanel() {
                   : "border border-slate-800 bg-black/30 text-slate-500 hover:text-slate-300",
               )}
             >
-              {item}
+              {item === "bursts" ? `Bursts (${bursts.length})` : item}
             </button>
           ))}
           <button
@@ -590,8 +674,20 @@ export default function RuntimeSecurityPanel() {
       )}
 
       <div className="px-4 py-3">
+        {tab !== "rules" && (
+          <SuspiciousFilterBar
+            events={events}
+            filters={threatFilters}
+            onChange={setThreatFilters}
+          />
+        )}
+
+        {tab === "bursts" && (
+          <SuspiciousBurstsList bursts={bursts} onSelectEvent={setSelectedEvent} />
+        )}
+
         {tab === "requests" && (
-          <RuntimeEventTable events={events} rules={ruleById} emptyLabel="No runtime request events yet" onSelectEvent={setSelectedEvent} />
+          <RuntimeEventTable events={filteredEvents} rules={ruleById} emptyLabel="No runtime request events yet" onSelectEvent={setSelectedEvent} />
         )}
 
         {tab === "alerts" && (
@@ -1995,20 +2091,60 @@ function RuntimeEventDetailModal({
           </button>
         </div>
 
-        <div className="grid gap-4 overflow-y-auto p-4 lg:grid-cols-[240px_1fr]">
+        <div className="grid gap-4 overflow-y-auto p-4 lg:grid-cols-[250px_1fr]">
           <div className="space-y-3">
-            <div className={cn("w-fit border px-2 py-1 text-[10px] font-bold uppercase tracking-widest", decisionClass(event.decision))}>
-              {event.decision.replace("_", " ")}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={cn("w-fit border px-2 py-1 text-[10px] font-bold uppercase tracking-widest", decisionClass(event.decision))}>
+                {event.decision.replace("_", " ")}
+              </div>
+              {event.attackCategory && (
+                <div className={cn("w-fit border px-2 py-1 text-[9px] font-bold uppercase tracking-widest", categoryStyle(event.attackCategory).badge)}>
+                  {categoryStyle(event.attackCategory).label}
+                </div>
+              )}
             </div>
             <Detail label="Time" value={event.ts} />
+            {event.projectId && <Detail label="GCP Project" value={event.projectId} />}
+            {event.host && <Detail label="Target Host" value={event.host} />}
+            {event.destinationService && <Detail label="Service" value={event.destinationService} />}
             <Detail label="Source location" value={sourceLabel(event)} />
             <Detail label="Source IP" value={event.sourceIp ?? "-"} />
-            <Detail label="Source class" value={event.sourceIpClass ?? "-"} />
+            <Detail label="Source class" value={event.isProxiedIp ? `${event.sourceIpClass ?? "private"} (GCP ALB proxy)` : (event.sourceIpClass ?? "-")} />
+            {event.userAgent && <Detail label="User-Agent" value={event.userAgent} />}
+            {event.sourceKind && <Detail label="Log Source" value={event.sourceKind} />}
             <Detail label="Content-Type" value={event.contentType ?? "-"} />
             <Detail label="Body size" value={event.bodySize === undefined ? "-" : `${event.bodySize} bytes`} />
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openCommandPalette(
+                  `Investigate suspicious request ${event.method ?? "GET"} ${event.host ?? event.destinationService ?? ""}${event.path ?? "/"} (HTTP ${event.statusCode ?? "-"}, category: ${event.attackCategory ?? "none"}, UA: ${event.userAgent ?? "unknown"}, IP: ${event.sourceIp ?? "unknown"}).`,
+                );
+              }}
+              className="inline-flex w-full items-center justify-center gap-1.5 border border-violet-800/70 bg-violet-950/20 px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-widest text-violet-300 transition-colors hover:border-violet-600 hover:text-violet-100"
+            >
+              <MessageSquare size={11} />
+              Investigate with AI
+            </button>
           </div>
 
           <div className="space-y-4">
+            {event.isProxiedIp && <AlbProxyInfoCallout sourceIp={event.sourceIp} />}
+
+            {event.reasons && event.reasons.length > 0 && (
+              <div>
+                <div className="mb-2 text-[9px] font-bold uppercase tracking-widest text-slate-600">Detection Reasons</div>
+                <div className="space-y-1.5">
+                  {event.reasons.map((reason, idx) => (
+                    <div key={idx} className="border border-amber-900/40 bg-amber-950/15 px-3 py-1.5 font-mono text-[11px] text-amber-200">
+                      {reason}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="mb-2 text-[9px] font-bold uppercase tracking-widest text-slate-600">Matched Rules</div>
               {matchedRules.length > 0 ? (
@@ -2022,6 +2158,22 @@ function RuntimeEventDetailModal({
                       <div className="mt-1 font-mono text-[10px] text-slate-500">{conditionText(rule)}</div>
                     </div>
                   ))}
+                </div>
+              ) : event.matchedRuleIds.length > 0 ? (
+                <div className="grid gap-2">
+                  {event.matchedRuleIds.map((ruleId) => {
+                    const builtinKey = ruleId.startsWith("builtin:") ? ruleId.slice("builtin:".length) : null;
+                    const vec = builtinKey ? KNOWN_ATTACK_VECTORS[builtinKey as keyof typeof KNOWN_ATTACK_VECTORS] : undefined;
+                    return (
+                      <div key={ruleId} className="border border-slate-800 bg-black/30 px-3 py-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="truncate text-xs font-bold text-slate-200">{vec?.label ?? ruleId}</span>
+                          <span className="text-[9px] uppercase tracking-widest text-amber-300">built-in detector</span>
+                        </div>
+                        {vec && <div className="mt-1 text-[10px] text-slate-500">{vec.description}</div>}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="border border-slate-800 bg-black/30 px-3 py-3 text-[11px] uppercase tracking-widest text-slate-600">No rules matched</div>
@@ -2366,6 +2518,10 @@ function RuntimeEventTable({
       </div>
       {pageEvents.map((event) => {
         const firstRule = event.matchedRuleIds[0] ? rules.get(event.matchedRuleIds[0]) : null;
+        const ruleLabel = firstRule?.name
+          ?? (event.attackCategory ? categoryStyle(event.attackCategory).label : undefined)
+          ?? event.matchedRuleIds[0]
+          ?? "-";
         return (
           <button
             key={event.id}
@@ -2376,13 +2532,16 @@ function RuntimeEventTable({
             <span className="font-mono text-slate-500">{formatTime(event.ts)}</span>
             <span className="truncate font-mono text-slate-400">{sourceLabelWithFallback(event, sourceLabels?.get(event.id))}</span>
             <span className={cn("font-mono font-bold", event.method === "DELETE" ? "text-red-300" : "text-emerald-300")}>{event.method ?? "-"}</span>
-            <span className="truncate font-mono text-slate-300">{event.path ?? "/"}</span>
+            <span className="truncate font-mono text-slate-300" title={`${event.host ?? ""}${event.path ?? "/"}`}>
+              {event.host && <span className="text-slate-500">{event.host}</span>}
+              {event.path ?? "/"}
+            </span>
             <span className="font-mono text-slate-400">{event.statusCode ?? "-"}</span>
             <span className={cn("inline-flex h-6 w-fit items-center gap-1.5 border px-2 text-[9px] font-bold uppercase tracking-widest", decisionClass(event.decision))}>
               {event.decision === "allow" ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
               {event.decision.replace("_", " ")}
             </span>
-            <span className="truncate text-slate-400">{firstRule?.name ?? event.matchedRuleIds[0] ?? "-"}</span>
+            <span className="truncate text-slate-400">{ruleLabel}</span>
           </button>
         );
       })}
