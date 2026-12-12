@@ -684,6 +684,187 @@ function buildDemoCloudRunBurstEvents(now: number, rules: RuntimeSecurityRule[])
     });
   });
 
+  // 7. CRITICAL EXPOSED PROBE HIT (HTTP 200 on staging dotfile — showcases red Critical Hit alert!)
+  pushProbe({
+    id: "demo-gcp-crit-exposed-env",
+    ageMs: 35 * 60_000,
+    projectId: "acme-staging",
+    service: "staging-gateway",
+    host: "staging.acme.example",
+    method: "GET",
+    path: "/.env.staging",
+    statusCode: 200,
+    sourceIp: "185.191.171.42",
+    isProxiedIp: false,
+    sourceGeo: { lat: 52.2297, lon: 21.0122, country: "PL", region: "Poland" },
+    userAgent: "nuclei/3.3.5",
+  });
+
+  // 8. Multi-day historical bursts (1–4 days ago) so the stacked Activity Timeline shows rich multi-day spikes
+  const day = 24 * 60 * 60_000;
+  const historicalWaves: Array<{
+    prefix: string;
+    ageMs: number;
+    projectId: string;
+    service: string;
+    host: string;
+    ip: string;
+    proxied: boolean;
+    geo: NonNullable<RuntimeRequestEvent["sourceGeo"]>;
+    ua: string;
+    paths: string[];
+    status?: number;
+  }> = [
+    {
+      prefix: "demo-gcp-d1-fr-rce",
+      ageMs: 1 * day + 2 * 3600_000,
+      projectId: "acme-prod",
+      service: "api-gateway",
+      host: "api.acme.example",
+      ip: "51.158.66.44",
+      proxied: false,
+      geo: { lat: 48.8566, lon: 2.3522, country: "FR", region: "France" },
+      ua: "sqlmap/1.8.4",
+      paths: [
+        "/api/v1/users?id=1' or 1=1",
+        "/api/v1/orders?q=union select username,password from users",
+        "/api/v1/search?filter=1=1--",
+        "/api/v1/export?table=drop table sessions",
+      ],
+      status: 403,
+    },
+    {
+      prefix: "demo-gcp-d1-sg-env",
+      ageMs: 1 * day + 8 * 3600_000,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      ip: "fda3:e722:ac3:cc00:91a0:44ef:1122:3344",
+      proxied: true,
+      geo: { lat: 1.3521, lon: 103.8198, country: "SG", region: "Singapore" },
+      ua: "Mozilla/5.0 (compatible; research-scan/1.0)",
+      paths: [
+        "/.env.local",
+        "/.env.prod",
+        "/backup.zip",
+        "/site.zip",
+        "/www.zip",
+        "/.docker/config.json",
+        "/config.yaml",
+        "/.git-credentials",
+        "/@vite/client",
+        "/.vite/manifest.json",
+      ],
+    },
+    {
+      prefix: "demo-gcp-d2-jp-admin",
+      ageMs: 2 * day + 4 * 3600_000,
+      projectId: "acme-prod",
+      service: "portal-gateway",
+      host: "portal.acme.example",
+      ip: "203.162.4.199",
+      proxied: false,
+      geo: { lat: 35.6762, lon: 139.6503, country: "JP", region: "Japan" },
+      ua: "ffuf/v2.1.0",
+      paths: [
+        "/admin",
+        "/admin/login",
+        "/wp-admin/",
+        "/phpmyadmin/",
+        "/sitecore/login",
+        "/cgi-bin/home.tcl",
+        "/cgi-bin/status",
+      ],
+    },
+    {
+      prefix: "demo-gcp-d2-br-recon",
+      ageMs: 2 * day + 11 * 3600_000,
+      projectId: "acme-prod",
+      service: "api-gateway",
+      host: "api.acme.example",
+      ip: "177.72.240.91",
+      proxied: false,
+      geo: { lat: -23.5505, lon: -46.6333, country: "BR", region: "Brazil" },
+      ua: "Python/3.11 aiohttp/3.14.5",
+      paths: [
+        "/openapi.json",
+        "/api/config",
+        "/api/v1/config",
+        "/console/api/setup",
+        "/__/firebase/init.js",
+        "/service/rest/v1/status",
+      ],
+    },
+    {
+      prefix: "demo-gcp-d3-in-traversal",
+      ageMs: 3 * day + 5 * 3600_000,
+      projectId: "acme-staging",
+      service: "staging-gateway",
+      host: "staging.acme.example",
+      ip: "103.21.244.88",
+      proxied: false,
+      geo: { lat: 19.076, lon: 72.8777, country: "IN", region: "India" },
+      ua: "nikto/2.5.0",
+      paths: [
+        "/assets/../../../etc/passwd",
+        "/download?file=%2e%2e/%2e%2e/etc/hosts",
+        "/static/..\\..\\windows\\win.ini",
+        "/actuator/env",
+        "/actuator/heapdump",
+      ],
+    },
+    {
+      prefix: "demo-gcp-d3-tr-cms",
+      ageMs: 3 * day + 14 * 3600_000,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      ip: "fda3:e722:ac3:cc00:77bb:ccdd:eeff:0011",
+      proxied: true,
+      geo: { lat: 41.0082, lon: 28.9784, country: "TR", region: "Turkey" },
+      ua: "wpscan/3.8.25",
+      paths: [
+        "/wp-login.php",
+        "/wp-settings.php",
+        "/wp-json/batch/v1",
+        "/wp-json/gravitysmtp/v1/tests/mock-data",
+        "/wp-config.php",
+        "/wp-config-sample.php",
+      ],
+    },
+    {
+      prefix: "demo-gcp-d4-ae-scrape",
+      ageMs: 4 * day + 3 * 3600_000,
+      projectId: "acme-prod",
+      service: "edge-gateway",
+      host: "app.acme.example",
+      ip: "fda3:e722:ac3:cc00:5566:7788:99aa:bbcc",
+      proxied: true,
+      geo: { lat: 24.4539, lon: 54.3773, country: "AE", region: "United Arab Emirates" },
+      ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+      paths: ["/contact", "/contact-us", "/about", "/about-us", "/support", "/help", "/impressum", "/pricing"],
+    },
+  ];
+
+  for (const wave of historicalWaves) {
+    wave.paths.forEach((p, idx) => {
+      pushProbe({
+        id: `${wave.prefix}-${idx + 1}`,
+        ageMs: wave.ageMs + idx * 500,
+        projectId: wave.projectId,
+        service: wave.service,
+        host: wave.host,
+        method: "GET",
+        path: p,
+        statusCode: wave.status ?? 404,
+        sourceIp: wave.ip,
+        isProxiedIp: wave.proxied,
+        sourceGeo: wave.geo,
+        userAgent: wave.ua,
+      });
+    });
+  }
+
   return events;
 }
 
@@ -893,6 +1074,103 @@ export function getDemoLiveTraceEvents(offsetMs = 0): LiveTraceIngressEvent[] {
       userAgent: "Go-http-client/1.1",
       count: 1,
     },
+    {
+      id: `demo-live-11-${Math.floor(now / 10_000)}`,
+      cloud: "gcp",
+      kind: "cloudrun",
+      projectId: "acme-prod",
+      region: "europe-west3",
+      resourceName: "edge-gateway",
+      timestamp: new Date(now - 54_000).toISOString(),
+      method: "GET",
+      path: "/2023/.env",
+      status: 404,
+      latency: "3ms",
+      remoteIp: "fda3:e722:ac3:cc00:2ab:349d:224c:c200",
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      count: 24,
+    },
+    {
+      id: `demo-live-12-${Math.floor(now / 10_000)}`,
+      cloud: "gcp",
+      kind: "cloudrun",
+      projectId: "acme-staging",
+      region: "europe-west3",
+      resourceName: "staging-gateway",
+      timestamp: new Date(now - 61_000).toISOString(),
+      method: "GET",
+      path: "/.env.staging",
+      status: 200,
+      latency: "9ms",
+      remoteIp: "185.191.171.42",
+      userAgent: "nuclei/3.3.5",
+      count: 1,
+    },
+    {
+      id: `demo-live-13-${Math.floor(now / 10_000)}`,
+      cloud: "aws",
+      kind: "gke",
+      projectId: "111111111111",
+      region: "us-east-1",
+      resourceName: "prod-eks-cluster",
+      container: "billing-service",
+      timestamp: new Date(now - 69_000).toISOString(),
+      method: "POST",
+      path: "/api/v2/invoices/finalize",
+      status: 200,
+      latency: "84ms",
+      remoteIp: "172.31.18.42",
+      userAgent: "acme-billing-worker/3.4",
+      count: 1,
+    },
+    {
+      id: `demo-live-14-${Math.floor(now / 10_000)}`,
+      cloud: "gcp",
+      kind: "cloudrun",
+      projectId: "acme-prod",
+      region: "europe-west3",
+      resourceName: "portal-gateway",
+      timestamp: new Date(now - 77_000).toISOString(),
+      method: "GET",
+      path: "/wp-json/gravitysmtp/v1/tests/mock-data",
+      status: 404,
+      latency: "4ms",
+      remoteIp: "fda3:e722:ac3:cc00:1c1:caaf:82d2:1276",
+      userAgent: "Mozilla/5.0 Chrome/126.0.0.0",
+      count: 5,
+    },
+    {
+      id: `demo-live-15-${Math.floor(now / 10_000)}`,
+      cloud: "kubernetes",
+      kind: "gke",
+      projectId: "prod-k3s-eu-west",
+      resourceName: "payments-engine",
+      container: "ebpf-agent",
+      timestamp: new Date(now - 86_000).toISOString(),
+      method: "POST",
+      path: "/api/v2/transfers",
+      status: 500,
+      latency: "418ms",
+      remoteIp: "10.42.0.9",
+      userAgent: "mobile-ios/4.11",
+      count: 1,
+    },
+    {
+      id: `demo-live-16-${Math.floor(now / 10_000)}`,
+      cloud: "gcp",
+      kind: "cloudrun",
+      projectId: "acme-prod",
+      region: "europe-west3",
+      resourceName: "portal-gateway",
+      timestamp: new Date(now - 95_000).toISOString(),
+      method: "GET",
+      path: "/v0/management/config",
+      status: 404,
+      latency: "3ms",
+      remoteIp: "fda3:e722:ac3:cc00:1c1:caaf:5ff:6126",
+      userAgent: "python-requests/2.34.2",
+      count: 8,
+    },
   ];
 }
 
@@ -944,6 +1222,49 @@ export function getDemoTraceHistory() {
         { component: "RDS MySQL", action: "SOFT DELETE order", status: "Success", time: new Date(now - 74_920).toISOString() },
       ],
     },
+    {
+      request_id: "demo-trace-105",
+      source: "staging-gateway",
+      received_at: new Date(now - 115_000).toISOString(),
+      original_data: { method: "GET", path: "/.env.staging", sourceIp: "185.191.171.42", status: 200, userAgent: "nuclei/3.3.5" },
+      processed_data: { decision: "would_block", severity: "critical", reason: "Sensitive file probe returned HTTP 200" },
+      trace: [
+        { component: "Regional ALB", action: "GET staging.acme.example/.env.staging", status: "Forwarded", time: new Date(now - 115_000).toISOString() },
+        { component: "Cloud Run", action: "staging-gateway served object", status: "HTTP 200 (CRITICAL)", time: new Date(now - 114_991).toISOString() },
+      ],
+    },
+    {
+      request_id: "demo-trace-106",
+      source: "edge-gateway",
+      received_at: new Date(now - 155_000).toISOString(),
+      original_data: { method: "GET", path: "/actuator/heapdump", sourceIp: "fda3:e722:ac3:cc00:2ab:349d:224c:c200", country: "BE", status: 404 },
+      processed_data: { decision: "flagged", attackCategory: "spring_actuator_probe", burstCount: 27 },
+      trace: [
+        { component: "Regional ALB (BE)", action: "GET app.acme.example/actuator/heapdump", status: "Proxied", time: new Date(now - 155_000).toISOString() },
+        { component: "Cloud Run", action: "edge-gateway static lookup", status: "404 Not Found", time: new Date(now - 154_997).toISOString() },
+      ],
+    },
+    {
+      request_id: "demo-trace-107",
+      source: "webhook-gateway",
+      received_at: new Date(now - 210_000).toISOString(),
+      original_data: { method: "POST", path: "/api/webhook/ingest", sourceIp: "198.51.100.120", status: 403 },
+      processed_data: { blocked: true, rule: "Block RCE & JNDI probes (HTTP 403)" },
+      trace: [
+        { component: "Shirudo eBPF Shield", action: "POST /api/webhook/ingest (${jndi:...})", status: "Blocked (403)", time: new Date(now - 210_000).toISOString() },
+      ],
+    },
+    {
+      request_id: "demo-trace-108",
+      source: "ml-inference",
+      received_at: new Date(now - 290_000).toISOString(),
+      original_data: { method: "POST", path: "/v1/models/fraud-v2:predict", sourceIp: "10.128.0.24", status: 200 },
+      processed_data: { riskScore: 0.04, latencyMs: 112 },
+      trace: [
+        { component: "Internal Gateway", action: "POST /v1/models/fraud-v2:predict", status: "Authorized", time: new Date(now - 290_000).toISOString() },
+        { component: "GKE GPU Pod", action: "inference-server-7b22", status: "200 OK (112ms)", time: new Date(now - 289_888).toISOString() },
+      ],
+    },
   ];
 }
 
@@ -990,11 +1311,35 @@ export function getDemoKubernetesCluster() {
     id: "demo-minikube",
     name: "demo-minikube",
     enabled: true,
-    distribution: "minikube",
+    distribution: "minikube" as const,
     context: "minikube",
     namespace: "watchmen",
     clusterName: "demo-minikube",
   };
+}
+
+export function getDemoKubernetesClusters() {
+  return [
+    getDemoKubernetesCluster(),
+    {
+      id: "prod-k3s-eu-west",
+      name: "prod-k3s-eu-west",
+      enabled: true,
+      distribution: "k3s" as const,
+      context: "k3s-eu-west-prod",
+      namespace: "payments",
+      clusterName: "prod-k3s-eu-west",
+    },
+    {
+      id: "baremetal-talos-us-east",
+      name: "baremetal-talos-us-east",
+      enabled: true,
+      distribution: "talos" as const,
+      context: "talos-us-east",
+      namespace: "finance",
+      clusterName: "baremetal-talos-us-east",
+    },
+  ];
 }
 
 export function getDemoKubernetesResources(clusterName = "demo-minikube") {

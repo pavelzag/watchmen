@@ -5,6 +5,9 @@ import Link from "next/link";
 import { ArrowLeft, Clock, GitCompare, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getSnapshots, diffSnapshots, type StoredSnapshot, type SnapshotDiff } from "@/lib/snapshot-history";
+import { useDemoMode } from "@/components/DemoModeProvider";
+import { getDemoSnapshotHistory } from "@/lib/mock/demo-suite";
+import type { GcpSnapshot } from "@/lib/gcp/types";
 
 function fmt(iso: string) {
   return new Date(iso).toLocaleString("en-US", {
@@ -85,14 +88,31 @@ function DiffView({ diff }: { diff: SnapshotDiff }) {
 }
 
 export default function HistoryPage() {
+  const isDemo = useDemoMode();
   const [snapshots, setSnapshots] = useState<StoredSnapshot[]>([]);
   const [selected, setSelected] = useState<[number, number] | null>(null);
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
 
   useEffect(() => {
-    setSnapshots(getSnapshots());
-  }, []);
+    const existing = getSnapshots();
+    if (existing.length >= 2 || !isDemo) {
+      setSnapshots(existing);
+      return;
+    }
+    fetch("/api/gcp/snapshot", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((snap: GcpSnapshot | null) => {
+        if (!snap) return;
+        const seeded = getDemoSnapshotHistory(snap);
+        setSnapshots(seeded);
+        if (seeded.length >= 2) {
+          setSelected([0, 2]);
+          setDiff(diffSnapshots(seeded[2].data, seeded[0].data));
+        }
+      })
+      .catch(() => setSnapshots(existing));
+  }, [isDemo]);
 
   function handleCompare(idxA: number, idxB: number) {
     const a = snapshots[idxA];

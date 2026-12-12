@@ -119,9 +119,9 @@ export async function POST(req: NextRequest) {
         {
           projectId: "acme-staging",
           status: "ok",
-          entriesScanned: 18,
+          entriesScanned: 24,
           eventsIngested: demoEvents.filter((e) => e.projectId === "acme-staging").length,
-          criticalProbeHits: 0,
+          criticalProbeHits: demoEvents.filter((e) => e.projectId === "acme-staging" && isProbeExposedOrError(e)).length,
           excludedServices: [],
         },
       ],

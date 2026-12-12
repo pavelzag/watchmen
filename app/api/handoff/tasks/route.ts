@@ -14,6 +14,8 @@ import {
   type HandoffTool,
 } from "@/lib/handoff/tasks";
 
+import { getDemoHandoffTasks } from "@/lib/mock/demo-suite";
+
 const VALID_TOOLS = new Set<HandoffTool>(["any", "opencode", "claude", "codex"]);
 const VALID_BATCH_MODES = new Set<HandoffBatchMode>(["grouped", "combined", "individual"]);
 const VALID_REMEDIATION_MODES = new Set<HandoffRemediationMode>(["iac", "shirudo_shield"]);
@@ -24,7 +26,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (actor.isDemoUser) {
-    return NextResponse.json({ tasks: [] });
+    const { searchParams } = new URL(req.url);
+    return NextResponse.json(
+      getDemoHandoffTasks({
+        status: searchParams.get("status") ?? "open,claimed,in_progress",
+        severity: searchParams.get("severity") ?? "all",
+        tool: searchParams.get("tool") ?? "all",
+      }),
+    );
   }
 
   try {
